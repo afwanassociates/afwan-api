@@ -106,6 +106,15 @@ class PassportEntryPolicy
     }
 
     /**
+     * Return (or undo the return of) many passports at once: the people who return a single
+     * one; each passport is then checked with returnPassport / undoReturn.
+     */
+    public function returnAny(User $user): bool
+    {
+        return $user->hasRole(...UserRole::passportManagers());
+    }
+
+    /**
      * Undo the return: the passport goes back to the step it was at (the operations head).
      */
     public function undoReturn(User $user, PassportEntry $entry): bool

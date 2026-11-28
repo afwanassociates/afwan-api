@@ -181,6 +181,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/passports/{passport}/steps', [StepRecordController::class, 'index'])->name('passports.steps.index');
         Route::get('/passports/{passport}/history', PassportHistoryController::class)->name('passports.history');
         // Return the passport to its owner (any step) and undo that: the operations head.
+        Route::post('/passports/returns/bulk', [PassportReturnController::class, 'bulkStore'])->name('passports.returns.bulk-store');
+        Route::post('/passports/returns/bulk-undo', [PassportReturnController::class, 'bulkDestroy'])->name('passports.returns.bulk-destroy');
         Route::post('/passports/{passport}/return', [PassportReturnController::class, 'store'])->name('passports.return.store');
         Route::delete('/passports/{passport}/return', [PassportReturnController::class, 'destroy'])->name('passports.return.destroy');
         // Undo Calling or Visa (the operations head; BMET and Flight have their own undos).
