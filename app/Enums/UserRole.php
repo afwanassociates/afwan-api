@@ -88,7 +88,8 @@ enum UserRole: string
     {
         return match ($this) {
             self::SuperAdmin => [self::Admin, self::AccountsHead, self::OperationHead, self::Accounts, self::DataEntry],
-            self::Admin => [self::AccountsHead, self::OperationHead, self::Accounts, self::DataEntry],
+            // Users are the super admin's (and each head's own team): not the admin's.
+            self::Admin => [],
             self::AccountsHead => [self::Accounts],
             self::OperationHead => [self::DataEntry],
             self::Accounts, self::DataEntry => [],

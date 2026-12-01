@@ -23,6 +23,9 @@ use Illuminate\Validation\ValidationException;
  * Approving a change ends the old agent's assignment and asks the accounts head
  * whether the passport still counts for the old agent (count_decision waiting).
  *   the operations head undoes an approval      → pending again (approve or return it)
+ *   data entry asks to undo an approved agent   → undo requested (still approved)
+ *     the operations head approves the undo     → removed: back to Waiting for Agent
+ *                       or rejects it            → the request is cleared
  *
  * Nothing is ever deleted.
  */
@@ -72,6 +75,9 @@ class AgentAssignmentService
             $remark = $data['remark'] ?? null;
 
             if ($current) {
+                if ($current->undo_requested_at !== null) {
+                    $this->fail('recruitment_agent_id', 'An undo of this agent is waiting for the Operations Head.');
+                }
                 if ($firstOnly) {
                     $this->fail('recruitment_agent_id', 'This passport already has an agent. Use Change agent on the passport.');
                 }
@@ -195,11 +201,147 @@ class AgentAssignmentService
                 'approved_at' => null,
                 'approval_undone_by' => $user->id,
                 'approval_undone_at' => now(),
+                // A waiting undo request goes with the approval.
+                'undo_requested_by' => null,
+                'undo_requested_at' => null,
+                'undo_reason' => null,
             ])->save();
             $this->log($current, 'agent_approve_undo', 'Agent approval undone (waiting for approval)', $user);
 
             return $current;
         });
+    }
+
+    /**
+     * Why data entry can't ask to undo the passport's approved agent now, or null when it can:
+     * only a first agent (not a change), before the medical slip, one request at a time.
+     */
+    public function undoRequestBlocker(PassportEntry $passport, ?PassportAgentAssignment $current): ?string
+    {
+        if ($current === null || ! $current->isCurrent()) {
+            return 'This passport has no approved agent.';
+        }
+        if ($passport->isReturned()) {
+            return 'This passport is returned to its owner.';
+        }
+        if ($current->undo_requested_at !== null) {
+            return 'An undo of this agent is already waiting for the Operations Head.';
+        }
+
+        return $this->undoBlocker($passport, $current);
+    }
+
+    /**
+     * Data entry asks to undo the passport's approved agent (reason required). The agent stays
+     * approved until the operations head approves the undo; the medical slip and a change of
+     * agent wait until then.
+     *
+     * @throws ValidationException
+     */
+    public function requestUndo(PassportEntry $passport, string $reason, User $user): PassportAgentAssignment
+    {
+        return DB::transaction(function () use ($passport, $reason, $user) {
+            $locked = PassportEntry::query()->lockForUpdate()->findOrFail($passport->id);
+            $current = PassportAgentAssignment::query()
+                ->where('passport_entry_id', $locked->id)
+                ->current()
+                ->lockForUpdate()
+                ->first();
+
+            if ($blocker = $this->undoRequestBlocker($locked, $current)) {
+                $this->fail('assignment', $blocker);
+            }
+
+            $current->forceFill([
+                'undo_requested_by' => $user->id,
+                'undo_requested_at' => now(),
+                'undo_reason' => $reason,
+            ])->save();
+            $this->log($current, 'agent_undo_request', 'Agent undo requested (waiting for approval)', $user, $reason);
+
+            return $current;
+        });
+    }
+
+    /**
+     * The operations head approves an undo request: the assignment is removed and the passport
+     * goes back to Waiting for Agent (data entry assigns an agent again). Never one they asked for.
+     *
+     * @throws ValidationException
+     */
+    public function approveUndo(PassportAgentAssignment $assignment, User $user): PassportAgentAssignment
+    {
+        return DB::transaction(function () use ($assignment, $user) {
+            $passport = PassportEntry::query()->lockForUpdate()->findOrFail($assignment->passport_entry_id);
+            $locked = $this->lockedUndoRequest($assignment, $user);
+
+            if ($blocker = $this->undoBlocker($passport, $locked)) {
+                $this->fail('assignment', $blocker);
+            }
+
+            $locked->forceFill([
+                'status' => AgentAssignmentStatus::Removed,
+                'removed_by' => $user->id,
+                'removed_at' => now(),
+            ])->save();
+            $this->log($locked, 'agent_undo_approve', 'Agent undo approved (back to waiting for agent)', $user);
+
+            return $locked;
+        });
+    }
+
+    /**
+     * The operations head rejects an undo request (reason required): the agent stays approved.
+     *
+     * @throws ValidationException
+     */
+    public function rejectUndo(PassportAgentAssignment $assignment, User $user, string $reason): PassportAgentAssignment
+    {
+        return DB::transaction(function () use ($assignment, $user, $reason) {
+            $locked = $this->lockedUndoRequest($assignment, $user);
+
+            $locked->forceFill([
+                'undo_requested_by' => null,
+                'undo_requested_at' => null,
+                'undo_reason' => null,
+            ])->save();
+            $this->log($locked, 'agent_undo_reject', 'Agent undo rejected (agent stays)', $user, $reason);
+
+            return $locked;
+        });
+    }
+
+    /**
+     * What stops removing the approved agent now (both the request and its approval): the
+     * medical slip issued, a step record, or the agent replaced another one.
+     */
+    private function undoBlocker(PassportEntry $passport, PassportAgentAssignment $current): ?string
+    {
+        if ($passport->medical_slip_date !== null || $passport->hasStepRecords()) {
+            return 'The medical slip is already issued with this agent. Change the agent instead.';
+        }
+        if (PassportAgentAssignment::query()->where('replaced_by_id', $current->id)->exists()) {
+            return 'This agent replaced another one. Change the agent instead.';
+        }
+
+        return null;
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    private function lockedUndoRequest(PassportAgentAssignment $assignment, User $user): PassportAgentAssignment
+    {
+        $locked = PassportAgentAssignment::query()->lockForUpdate()->findOrFail($assignment->id);
+
+        if (! $locked->isCurrent() || $locked->undo_requested_at === null) {
+            $this->fail('assignment', 'This undo request is not waiting for approval any more.');
+        }
+        if ($locked->undo_requested_by === $user->id) {
+            $this->fail('assignment', 'You cannot approve or reject an undo you asked for yourself.');
+        }
+
+        return $locked;
     }
 
     /**

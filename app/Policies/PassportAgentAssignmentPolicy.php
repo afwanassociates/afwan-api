@@ -2,10 +2,10 @@
 
 namespace App\Policies;
 
-use App\Enums\UserRole;
 use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\Permissions;
 
 /**
  * Data entry assigns (and changes) a passport's recruitment agent; the operations head
@@ -16,7 +16,7 @@ class PassportAgentAssignmentPolicy
 {
     public function assign(User $user, PassportEntry $passport): bool
     {
-        return $user->hasRole(UserRole::DataEntry) && ! $passport->isReturned();
+        return Permissions::allows($user, 'agents.assign') && ! $passport->isReturned();
     }
 
     /**
@@ -24,7 +24,7 @@ class PassportAgentAssignmentPolicy
      */
     public function viewApprovals(User $user): bool
     {
-        return $user->hasRole(...UserRole::passportManagers());
+        return Permissions::allows($user, 'agents.approvals');
     }
 
     public function approve(User $user, PassportAgentAssignment $assignment): bool
@@ -37,7 +37,23 @@ class PassportAgentAssignmentPolicy
      */
     public function undoApproval(User $user, PassportEntry $passport): bool
     {
-        return $user->hasRole(UserRole::OperationHead) && ! $passport->isReturned();
+        return Permissions::allows($user, 'agents.undo_approval') && ! $passport->isReturned();
+    }
+
+    /**
+     * Data entry asks to undo the passport's approved agent (the operations head decides).
+     */
+    public function requestUndo(User $user, PassportEntry $passport): bool
+    {
+        return Permissions::allows($user, 'agents.request_undo') && ! $passport->isReturned();
+    }
+
+    /**
+     * Approve or reject an undo request: never one the user asked for.
+     */
+    public function decideUndo(User $user, PassportAgentAssignment $assignment): bool
+    {
+        return $this->viewApprovals($user) && $assignment->undo_requested_by !== $user->id;
     }
 
     /**
@@ -45,6 +61,6 @@ class PassportAgentAssignmentPolicy
      */
     public function decide(User $user): bool
     {
-        return $user->hasRole(UserRole::AccountsHead);
+        return Permissions::allows($user, 'agents.changes');
     }
 }

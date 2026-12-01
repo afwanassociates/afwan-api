@@ -245,17 +245,18 @@ describe('medical pending only after the slip date', function () {
     });
 
     it('takes only the result: the slip and centre stay on the passport', function () {
-        $passport = PassportEntry::factory()->withMedicalSlip()->create(['medical_date' => '2026-04-20']);
+        $center = meem();
+        $passport = PassportEntry::factory()->withMedicalSlip()->create(['medical_date' => '2026-04-20', 'medical_center_id' => $center->id]);
         Sanctum::actingAs(User::factory()->dataEntry()->create());
 
         $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", [
             'result' => 'fit',
             'issue_date' => '2026-04-20', 'expiry_date' => '2026-07-20',
             'slip_no' => 'IGNORED',
-            'medical_center_id' => meem()->id,
+            'medical_center_id' => MedicalCenter::factory()->create()->id,
         ])->assertCreated()->assertJsonMissingPath('data.slip_no');
 
-        expect($passport->fresh()->medical_center_id)->toBeNull();
+        expect($passport->fresh()->medical_center_id)->toBe($center->id);
     });
 
     it('lets data entry and the operations head save the slip, and nobody else', function () {
@@ -337,7 +338,7 @@ describe('counts', function () {
 
         // count + page + country + reference + company + company country
         // + medical centre + current medical + its creator + step records.
-        expect($countQueries())->toBe($few)->toBe(14);
+        expect($countQueries())->toBe($few)->toBe(15);
     });
 });
 
@@ -374,17 +375,29 @@ describe('the medical date with the slip', function () {
         expect($passport->fresh()->medical_date->toDateString())->toBe('2026-04-28');
     });
 
-    it('needs the medical date and the medical center with a slip date', function () {
+    it('saves a slip with only its date: the medical date and centre come in step 1 of Fit', function () {
         $passport = PassportEntry::factory()->create(['passport_received_date' => '2026-04-01']);
         Sanctum::actingAs(User::factory()->dataEntry()->create());
 
         $this->patchJson("/api/data-entry/passports/{$passport->id}/medical-slip", ['medical_slip_date' => '2026-04-20'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors([
-                'medical_date' => 'Enter the medical date.',
-                'medical_center_id' => 'Choose the medical center.',
-            ]);
-        expect($passport->fresh()->medical_slip_date)->toBeNull();
+            ->assertOk()
+            ->assertJsonPath('data.medical_status', 'pending');
+        expect($passport->fresh())
+            ->medical_slip_date->toDateString()->toBe('2026-04-20')
+            ->medical_date->toBeNull()
+            ->medical_center_id->toBeNull();
+    });
+
+    it('keeps the saved medical date and centre when the slip is edited without them', function () {
+        $center = meem();
+        $passport = PassportEntry::factory()->withMedicalSlip('2026-04-15')->create(['passport_received_date' => '2026-04-01', 'medical_date' => '2026-04-20', 'medical_center_id' => $center->id]);
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+
+        $this->patchJson("/api/data-entry/passports/{$passport->id}/medical-slip", ['medical_slip_date' => '2026-04-18'])->assertOk();
+        expect($passport->fresh())
+            ->medical_slip_date->toDateString()->toBe('2026-04-18')
+            ->medical_date->toDateString()->toBe('2026-04-20')
+            ->medical_center_id->toBe($center->id);
     });
 
     it('refuses a medical date in the future (Dhaka today)', function () {

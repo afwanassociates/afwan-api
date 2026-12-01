@@ -10,6 +10,7 @@ use App\Models\CashTransfer;
 use App\Models\OwnerLoanBill;
 use App\Models\PartyTransaction;
 use App\Models\User;
+use App\Support\Permissions;
 use Illuminate\Auth\Access\Response;
 
 /**
@@ -37,9 +38,10 @@ abstract class AccountsEntryPolicy
         return $this->viewAny($user);
     }
 
+    /** Prepare an entry (Settings → Permissions; the accounts team by default). */
     public function create(User $user): bool
     {
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'accounts.prepare');
     }
 
     public function update(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
@@ -54,7 +56,7 @@ abstract class AccountsEntryPolicy
 
     public function approve(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
     {
-        if (! $user->hasRole(...UserRole::approvers())) {
+        if (! Permissions::allows($user, 'accounts.approve')) {
             return Response::deny('Only the accounts & finance head or an admin can approve entries.');
         }
 
@@ -72,7 +74,7 @@ abstract class AccountsEntryPolicy
     public function sendBack(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
     {
         return match ($entry->status) {
-            ApprovalStatus::Pending => $user->hasRole(...UserRole::approvers())
+            ApprovalStatus::Pending => Permissions::allows($user, 'accounts.approve')
                 ? Response::allow()
                 : Response::deny('Only the accounts & finance head or an admin can return entries.'),
             ApprovalStatus::Approved => $user->hasRole(UserRole::Admin, UserRole::SuperAdmin)
@@ -92,7 +94,7 @@ abstract class AccountsEntryPolicy
             return Response::deny("Approved entries are locked. Ask an admin to return it for correction before you {$verb} it.");
         }
 
-        return $entry->created_by === $user->id || $user->hasRole(...UserRole::approvers())
+        return $entry->created_by === $user->id || Permissions::allows($user, 'accounts.approve')
             ? Response::allow()
             : Response::deny("Only the person who prepared this entry, or an approver, can {$verb} it.");
     }

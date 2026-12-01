@@ -22,6 +22,15 @@ use Illuminate\Validation\Rules\Unique;
 class StorePassportEntryRequest extends FormRequest
 {
     /**
+     * Add Passport (Settings → Permissions), checked before the fields: someone who may not
+     * add passports gets 403, not a list of missing fields.
+     */
+    public function authorize(): bool
+    {
+        return $this->user()?->can('create', PassportEntry::class) ?? false;
+    }
+
+    /**
      * Normalize before validating, so the format and uniqueness checks see
      * the value that will be stored.
      */

@@ -6,6 +6,7 @@ use App\Enums\PartyType;
 use App\Enums\UserRole;
 use App\Models\Party;
 use App\Models\User;
+use App\Support\Permissions;
 
 /**
  * The accounts team (accounts and the accounts head) keeps parties and their
@@ -70,7 +71,7 @@ class PartyPolicy
      */
     public function manageReferences(User $user): bool
     {
-        return $user->hasRole(...UserRole::passportManagers());
+        return Permissions::allows($user, 'manage.references');
     }
 
     /**

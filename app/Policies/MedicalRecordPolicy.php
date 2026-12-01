@@ -7,6 +7,7 @@ use App\Enums\UserRole;
 use App\Models\MedicalRecord;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\Permissions;
 
 /**
  * data_entry views and records medicals and edits its own records. Re-testing
@@ -34,7 +35,7 @@ class MedicalRecordPolicy
             return $this->isAdmin($user);
         }
 
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'medical.result');
     }
 
     /**
@@ -61,6 +62,6 @@ class MedicalRecordPolicy
      */
     protected function isAdmin(User $user): bool
     {
-        return $user->hasRole(...UserRole::passportManagers());
+        return Permissions::allows($user, 'medical.retest');
     }
 }

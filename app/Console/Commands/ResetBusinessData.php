@@ -49,6 +49,9 @@ class ResetBusinessData extends Command
         // Setup and lookups
         'countries',
         'app_settings',
+        // Settings → Permissions: which role opens which page, and its change log.
+        'role_permissions',
+        'permission_changes',
         'medical_centers',
         // Recruitment agents: a list like the medical centres (their payments are accounts).
         'recruitment_agents',

@@ -5,6 +5,7 @@ namespace App\Policies;
 use App\Enums\UserRole;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\Permissions;
 use App\Support\Workflow;
 
 /**
@@ -33,15 +34,26 @@ class PassportEntryPolicy
         return $this->viewAny($user);
     }
 
+    /** Add Passport (Settings → Permissions; the passport team by default). */
     public function create(User $user): bool
     {
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'flow.add_passport');
     }
 
+    /**
+     * Edit the passport's details. Data entry: their own passports, only until the medical slip
+     * (while it is on the Passport Entry list). After that only the operations head edits it, to
+     * fix a mistake, at any stage.
+     */
     public function update(User $user, PassportEntry $entry): bool
     {
-        return $user->hasRole(...UserRole::passportManagers())
-            || ($user->hasRole(UserRole::DataEntry) && $entry->created_by === $user->id);
+        if (Permissions::allows($user, 'passport.edit_any')) {
+            return true;
+        }
+
+        return $user->hasRole(UserRole::DataEntry)
+            && $entry->created_by === $user->id
+            && $entry->medical_slip_date === null;
     }
 
     /**
@@ -49,7 +61,7 @@ class PassportEntryPolicy
      */
     public function updateMedicalSlip(User $user, PassportEntry $entry): bool
     {
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'medical.slip');
     }
 
     /**
@@ -58,7 +70,7 @@ class PassportEntryPolicy
      */
     public function updateMedicalDate(User $user, PassportEntry $entry): bool
     {
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'medical.result');
     }
 
     /**
@@ -83,7 +95,7 @@ class PassportEntryPolicy
      */
     public function updateEntryMode(User $user, PassportEntry $entry): bool
     {
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'steps.mark_online');
     }
 
     /**
@@ -100,7 +112,7 @@ class PassportEntryPolicy
      */
     public function returnPassport(User $user, PassportEntry $entry): bool
     {
-        return $user->hasRole(...UserRole::passportManagers())
+        return Permissions::allows($user, 'passport.return')
             && ! $entry->isReturned()
             && $entry->current_stage !== Workflow::COMPLETED;
     }
@@ -111,7 +123,7 @@ class PassportEntryPolicy
      */
     public function returnAny(User $user): bool
     {
-        return $user->hasRole(...UserRole::passportManagers());
+        return Permissions::allows($user, 'passport.return');
     }
 
     /**
@@ -119,7 +131,7 @@ class PassportEntryPolicy
      */
     public function undoReturn(User $user, PassportEntry $entry): bool
     {
-        return $user->hasRole(...UserRole::passportManagers()) && $entry->isReturned();
+        return Permissions::allows($user, 'passport.undo_return') && $entry->isReturned();
     }
 
     /**
@@ -128,7 +140,7 @@ class PassportEntryPolicy
      */
     public function cancelMedicalResult(User $user, PassportEntry $entry): bool
     {
-        return $user->hasRole(...UserRole::passportManagers())
+        return Permissions::allows($user, 'medical.cancel_result')
             && ! $entry->isReturned()
             && $entry->current_medical_id !== null
             && ! $entry->hasStepRecords();
@@ -139,7 +151,7 @@ class PassportEntryPolicy
      */
     public function undoStep(User $user, PassportEntry $entry): bool
     {
-        return $user->hasRole(...UserRole::passportManagers()) && ! $entry->isReturned();
+        return Permissions::allows($user, 'steps.undo') && ! $entry->isReturned();
     }
 
     /**

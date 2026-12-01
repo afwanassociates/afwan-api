@@ -32,6 +32,8 @@ class PassportAgentAssignment extends Model
             'count_decision' => AgentCountDecision::class,
             'approved_at' => 'datetime',
             'approval_undone_at' => 'datetime',
+            'undo_requested_at' => 'datetime',
+            'removed_at' => 'datetime',
             'returned_at' => 'datetime',
             'decided_at' => 'datetime',
         ];
@@ -114,6 +116,22 @@ class PassportAgentAssignment extends Model
     public function approvalUndoer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approval_undone_by');
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function undoRequester(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'undo_requested_by');
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function remover(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'removed_by');
     }
 
     /**

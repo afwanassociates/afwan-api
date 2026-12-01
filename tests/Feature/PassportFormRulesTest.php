@@ -146,6 +146,8 @@ describe('old records', function () {
 
         // Partial saves keep working without it.
         $this->patchJson("/api/data-entry/passports/{$entry->id}/medical-slip", slipPayload(['medical_slip_date' => '2026-04-15'], $entry->id))->assertOk();
+        // In Medical now: only the operations head edits it.
+        Sanctum::actingAs(User::factory()->operationHead()->create());
         $this->patchJson("/api/data-entry/passports/{$entry->id}", ['passport_name' => 'Renamed'])->assertOk();
 
         // The full edit form sends every field: now it needs a reference.
@@ -177,7 +179,8 @@ describe('old records', function () {
         // Partial endpoints keep working without the missing fields.
         $this->patchJson("/api/data-entry/passports/{$entry->id}/medical-slip", slipPayload(['medical_slip_date' => '2026-04-15'], $entry->id))->assertOk();
 
-        Sanctum::actingAs($user);
+        // In Medical now: only the operations head edits it.
+        Sanctum::actingAs(User::factory()->operationHead()->create());
         $this->patchJson("/api/data-entry/passports/{$entry->id}", ['passport_name' => 'Old Entry Renamed'])
             ->assertOk()
             ->assertJsonPath('data.passport_expiry_date', null);
@@ -211,8 +214,8 @@ describe('form defaults', function () {
     });
 
     it('reflects a changed default', function () {
-        // Admins change the settings and still read the defaults (the company form needs them).
-        Sanctum::actingAs(User::factory()->admin()->create());
+        // The super admin changes the settings and still reads the defaults.
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
 
         $this->putJson('/api/admin/settings', ['default_passport_country_code' => 'NP', 'default_company_country_code' => 'AE'])->assertOk();
 

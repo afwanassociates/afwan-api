@@ -157,7 +157,7 @@ class AgentReport
         }
 
         return $agent->assignments()
-            ->where('status', '<>', AgentAssignmentStatus::Returned->value)
+            ->whereIn('status', [AgentAssignmentStatus::Pending->value, AgentAssignmentStatus::Approved->value])
             ->with(['passportEntry.reference', 'passportEntry.company'])
             ->whereHas('passportEntry')
             ->orderByDesc('id')
@@ -208,7 +208,7 @@ class AgentReport
     }
 
     /**
-     * Assignments (not returned ones) with the passport fields the buckets need.
+     * Assignments (not returned or removed ones) with the passport fields the buckets need.
      * Deleted passports are left out.
      *
      * @return Collection<int, PassportAgentAssignment>
@@ -216,7 +216,7 @@ class AgentReport
     private function assignments(?int $agentId = null): Collection
     {
         return PassportAgentAssignment::query()
-            ->where('status', '<>', AgentAssignmentStatus::Returned->value)
+            ->whereIn('status', [AgentAssignmentStatus::Pending->value, AgentAssignmentStatus::Approved->value])
             ->when($agentId, fn ($q, int $id) => $q->where('recruitment_agent_id', $id))
             ->whereHas('passportEntry')
             ->with('passportEntry:id,current_stage,stage_status,current_return_id')

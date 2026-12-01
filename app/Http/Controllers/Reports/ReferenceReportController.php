@@ -13,6 +13,7 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Support\LocalDate;
 use App\Support\PassportOverviewCsv;
+use App\Support\Permissions;
 use App\Support\ReferenceReport;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -40,6 +41,8 @@ class ReferenceReportController extends Controller
         $query = $this->report->query($request->validated());
 
         if ($request->validated('export') === 'csv') {
+            Permissions::authorizeExport($request->user());
+
             return $this->csv($query);
         }
 
@@ -72,6 +75,9 @@ class ReferenceReportController extends Controller
         abort_unless($reference->type === PartyType::Client, 404);
 
         $export = $request->validated('export') === 'csv';
+        if ($export) {
+            Permissions::authorizeExport($request->user());
+        }
 
         $passports = $reference->passportEntries()
             ->with($export ? PassportOverviewResource::RELATIONS : PassportEntryResource::RELATIONS)

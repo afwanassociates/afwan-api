@@ -5,6 +5,7 @@ namespace App\Policies;
 use App\Enums\UserRole;
 use App\Models\MedicalCenter;
 use App\Models\User;
+use App\Support\Permissions;
 
 /**
  * The passport team (data entry and the operations head) and admins search
@@ -20,11 +21,11 @@ class MedicalCenterPolicy
     }
 
     /**
-     * See the full list, inactive centres included.
+     * See the full list, inactive centres included (Settings → Permissions: Medical Centers).
      */
     public function manage(User $user): bool
     {
-        return $user->hasRole(UserRole::OperationHead);
+        return Permissions::allows($user, 'manage.medical_centers');
     }
 
     public function create(User $user): bool

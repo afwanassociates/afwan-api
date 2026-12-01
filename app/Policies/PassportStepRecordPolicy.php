@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Models\PassportEntry;
 use App\Models\PassportStepRecord;
 use App\Models\User;
+use App\Support\Permissions;
 use App\Support\Workflow;
 
 /**
@@ -32,9 +33,10 @@ class PassportStepRecordPolicy
         return $user->hasRole(UserRole::DataEntry, UserRole::OperationHead, UserRole::Accounts, UserRole::AccountsHead, UserRole::Admin, UserRole::SuperAdmin);
     }
 
+    /** Record step actions (Settings → Permissions; the passport team by default). */
     public function create(User $user, PassportEntry $passport): bool
     {
-        return $this->viewAny($user);
+        return Permissions::allows($user, 'steps.record');
     }
 
     /**
@@ -42,7 +44,7 @@ class PassportStepRecordPolicy
      */
     public function update(User $user, PassportStepRecord $record): bool
     {
-        return $user->hasRole(...UserRole::passportManagers())
+        return Permissions::allows($user, 'steps.edit_any')
             || ($user->hasRole(UserRole::DataEntry)
                 && $record->created_by === $user->id
                 && $record->passportEntry !== null
@@ -63,6 +65,6 @@ class PassportStepRecordPolicy
      */
     public function undo(User $user): bool
     {
-        return $user->hasRole(...UserRole::passportManagers());
+        return Permissions::allows($user, 'steps.undo');
     }
 }

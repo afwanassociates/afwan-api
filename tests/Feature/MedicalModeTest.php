@@ -99,7 +99,7 @@ describe('payload', function () {
     });
 
     it('returns a null medical centre when none is set', function () {
-        medicalTabPassport('fit');
+        medicalTabPassport('fit', ['medical_center_id' => null]);
 
         expect($this->getJson('/api/data-entry/passports?mode=medical&medical_status=fit')->json('data.0.medical_center'))->toBeNull();
     });

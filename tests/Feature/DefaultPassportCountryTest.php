@@ -96,7 +96,7 @@ describe('default passport country', function () {
     ]);
 
     it('has the same shape on the admin settings endpoint', function () {
-        Sanctum::actingAs(User::factory()->admin()->create());
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
         storePassportDefault('QQ');
 
         $this->getJson('/api/admin/settings')

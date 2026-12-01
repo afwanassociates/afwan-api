@@ -174,6 +174,12 @@ class PassportEntryResource extends JsonResource
                 'assigned_date' => $pending->assigned_date->toDateString(),
                 'remark' => $pending->remark,
             ] : null,
+            // Data entry asked to undo the approved agent: waiting for the operations head.
+            'agent_undo' => $current?->undo_requested_at ? [
+                'id' => $current->id,
+                'requested_at' => $current->undo_requested_at,
+                'reason' => $current->undo_reason,
+            ] : null,
             'agent_return' => $status === 'returned' ? [
                 'id' => $latest->id,
                 'recruitment_agent_id' => $latest->recruitment_agent_id,

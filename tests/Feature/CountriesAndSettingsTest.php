@@ -269,7 +269,7 @@ describe('passport entries', function () {
 });
 
 describe('admin countries', function () {
-    beforeEach(fn () => Sanctum::actingAs(User::factory()->admin()->create()));
+    beforeEach(fn () => Sanctum::actingAs(User::factory()->superAdmin()->create()));
 
     it('lists every country with usage counts and filters by name, code and status', function () {
         Company::factory()->count(2)->create(['country_code' => 'NP']);
@@ -344,7 +344,7 @@ describe('admin countries', function () {
 
 describe('admin settings', function () {
     beforeEach(function () {
-        $this->admin = User::factory()->admin()->create();
+        $this->admin = User::factory()->superAdmin()->create();
         Sanctum::actingAs($this->admin);
     });
 
@@ -401,7 +401,7 @@ describe('admin settings', function () {
 });
 
 describe('admin access', function () {
-    it('allows only admin and super admin', function (string $role, int $status) {
+    it('allows only the super admin (not the admin)', function (string $role, int $status) {
         Sanctum::actingAs(User::factory()->{$role}()->create());
 
         $this->getJson('/api/admin/countries')->assertStatus($status);
@@ -409,18 +409,18 @@ describe('admin access', function () {
     })->with([
         ['dataEntry', 403],
         ['accounts', 403],
-        ['admin', 200],
+        ['admin', 403],
         ['superAdmin', 200],
     ]);
 
-    it('forbids data entry and accounts from changing countries or settings', function (string $role) {
+    it('forbids data entry, accounts and the admin from changing countries or settings', function (string $role) {
         Sanctum::actingAs(User::factory()->{$role}()->create());
 
         $this->postJson('/api/admin/countries', ['code' => 'XA', 'name' => 'Test Republic'])->assertForbidden();
         $this->patchJson('/api/admin/countries/MY', ['is_active' => false])->assertForbidden();
         $this->putJson('/api/admin/settings', ['default_company_country_code' => 'BD', 'default_passport_country_code' => null])->assertForbidden();
         expect(app(Settings::class)->get(Settings::DEFAULT_COMPANY_COUNTRY))->toBe('MY');
-    })->with(['dataEntry', 'accounts']);
+    })->with(['dataEntry', 'accounts', 'admin']);
 
     it('rejects guests', function (string $method, string $uri) {
         $this->json($method, $uri)->assertUnauthorized();

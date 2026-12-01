@@ -12,6 +12,7 @@ use App\Support\AgentReport;
 use App\Support\Like;
 use App\Support\LocalDate;
 use App\Support\Normalize;
+use App\Support\Permissions;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -45,6 +46,8 @@ class AgentApprovalController extends Controller
             'status' => ['sometimes', Rule::in(AgentAssignmentStatus::values())],
             'q' => ['sometimes', 'nullable', 'string', 'max:100'],
             'reference_id' => ['sometimes', 'nullable', 'integer'],
+            // Agent-wise (the Approved agent tab): one agent's rows.
+            'agent_id' => ['sometimes', 'nullable', 'integer'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
             'export' => ['sometimes', Rule::in(['csv'])],
         ]);
@@ -53,6 +56,7 @@ class AgentApprovalController extends Controller
 
         $rows = PassportAgentAssignment::query()
             ->where('status', $status)
+            ->when($request->integer('agent_id'), fn (Builder $q, int $id) => $q->where('recruitment_agent_id', $id))
             ->whereHas('passportEntry', fn (Builder $p) => $p->when(
                 $request->integer('reference_id'),
                 fn (Builder $p, int $id) => $p->where('reference_id', $id),
@@ -66,6 +70,8 @@ class AgentApprovalController extends Controller
             ->orderBy('id', $status === AgentAssignmentStatus::Pending->value ? 'asc' : 'desc');
 
         if ($request->input('export') === 'csv') {
+            Permissions::authorizeExport($request->user());
+
             return $this->csv($rows, AgentAssignmentStatus::from($status));
         }
 
@@ -179,6 +185,45 @@ class AgentApprovalController extends Controller
     }
 
     /**
+     * Agent-wise counts of one tab (approved by default): every agent with rows in it, the
+     * Own agent first, then by code.
+     */
+    public function agents(Request $request): JsonResponse
+    {
+        Gate::authorize('viewApprovals', PassportAgentAssignment::class);
+
+        $status = $request->validate([
+            'status' => ['sometimes', Rule::in(AgentAssignmentStatus::values())],
+        ])['status'] ?? AgentAssignmentStatus::Approved->value;
+
+        $rows = PassportAgentAssignment::query()
+            ->join('recruitment_agents', 'recruitment_agents.id', '=', 'passport_agent_assignments.recruitment_agent_id')
+            ->join('passport_entries', 'passport_entries.id', '=', 'passport_agent_assignments.passport_entry_id')
+            ->whereNull('passport_entries.deleted_at')
+            ->where('passport_agent_assignments.status', $status)
+            ->groupBy('recruitment_agents.id', 'recruitment_agents.code', 'recruitment_agents.name', 'recruitment_agents.rl_number', 'recruitment_agents.is_own')
+            ->orderByDesc('recruitment_agents.is_own')
+            ->orderBy('recruitment_agents.code')
+            ->get([
+                'recruitment_agents.id',
+                'recruitment_agents.code',
+                'recruitment_agents.name',
+                'recruitment_agents.rl_number',
+                'recruitment_agents.is_own',
+                DB::raw('count(*) as count'),
+            ]);
+
+        return response()->json(['data' => $rows->map(fn ($row) => [
+            'id' => (int) $row->id,
+            'code' => $row->code,
+            'name' => $row->name,
+            'rl_number' => $row->rl_number,
+            'is_own' => (bool) $row->is_own,
+            'count' => (int) $row->count,
+        ])->values()]);
+    }
+
+    /**
      * The pending count for the sidebar.
      */
     public function summary(): JsonResponse
@@ -190,6 +235,14 @@ class AgentApprovalController extends Controller
                 ->where('status', AgentAssignmentStatus::Pending->value)
                 ->whereHas('passportEntry')
                 ->count(),
+            // Data entry's requests to undo an approved agent (0 until migration
+            // 2026_11_30_000001 has added the columns, so the badge never breaks).
+            'undo_requests' => rescue(fn () => PassportAgentAssignment::query()
+                ->where('status', AgentAssignmentStatus::Approved->value)
+                ->whereNull('replaced_by_id')
+                ->whereNotNull('undo_requested_at')
+                ->whereHas('passportEntry')
+                ->count(), 0, report: false),
         ]]);
     }
 

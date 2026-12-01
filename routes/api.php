@@ -17,6 +17,7 @@ use App\Http\Controllers\Accounts\ReceiptOptionsController;
 use App\Http\Controllers\Admin\CompanyController as AdminCompanyController;
 use App\Http\Controllers\Admin\CountryController;
 use App\Http\Controllers\Admin\MedicalCenterController;
+use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\ReferenceController as AdminReferenceController;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\UserController;
@@ -26,8 +27,10 @@ use App\Http\Controllers\Agents\AgentChangeController;
 use App\Http\Controllers\Agents\AgentCountsController;
 use App\Http\Controllers\Agents\AgentPaymentsController;
 use App\Http\Controllers\Agents\AgentReportController;
+use App\Http\Controllers\Agents\AgentUndoController;
 use App\Http\Controllers\Agents\RecruitmentAgentController;
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\DataEntry\CompanyController;
 use App\Http\Controllers\DataEntry\CountryLookupController;
 use App\Http\Controllers\DataEntry\DefaultsController;
@@ -74,6 +77,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // "role" with no arguments: any active user.
     Route::middleware('role')->group(function () {
         Route::get('/user', [AuthController::class, 'user'])->name('user');
+        // Change one's own password (not the super admin: their reset feature stays as it is).
+        Route::put('/user/password', [PasswordController::class, 'update'])->name('user.password');
         Route::get('/roles', RoleController::class)->name('roles');
     });
 
@@ -88,6 +93,11 @@ Route::middleware('auth:sanctum')->group(function () {
             'area' => 'super-admin',
             'message' => "Welcome, {$request->user()->name}.",
         ]))->name('dashboard');
+
+        // Settings → Permissions: which role may open which page.
+        Route::get('/permissions', [PermissionController::class, 'show'])->name('permissions.show');
+        Route::put('/permissions', [PermissionController::class, 'update'])->name('permissions.update');
+        Route::post('/permissions/reset', [PermissionController::class, 'reset'])->name('permissions.reset');
 
         // Settings → Date rules: validity periods, expiry warnings and passport limits.
         Route::get('/date-rules', [DateRulesController::class, 'show'])->name('date-rules.show');
@@ -110,24 +120,29 @@ Route::middleware('auth:sanctum')->group(function () {
             'message' => "Welcome, {$request->user()->name}.",
         ]))->name('dashboard');
 
+        // Settings (countries and the default countries): the super admin only, not the admin.
         // Countries are only ever added or deactivated, never deleted.
-        Route::apiResource('countries', CountryController::class)->only(['index', 'store', 'update']);
-        Route::get('/settings', [SettingsController::class, 'show'])->name('settings.show');
-        Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
+        Route::middleware('role:super_admin')->group(function () {
+            Route::apiResource('countries', CountryController::class)->only(['index', 'store', 'update']);
+            Route::get('/settings', [SettingsController::class, 'show'])->name('settings.show');
+            Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
+        });
     });
 
     // Full company and reference management: the operations head only (CompanyPolicy "manage"
     // and PartyPolicy "manageReferences"). A company or reference is
     // deleted only while it has no passports (a reference also nothing in accounts). Admins see
     // companies through the read-only reports.
-    Route::prefix('admin')->name('admin.')->middleware('role:operation_head')->group(function () {
-        Route::apiResource('companies', AdminCompanyController::class);
-        Route::apiResource('references', AdminReferenceController::class)->except('show');
+    // Each page is opened by the roles Settings → Permissions allows (the operations head by
+    // default); the policies ask the same permission.
+    Route::prefix('admin')->name('admin.')->group(function () {
+        Route::apiResource('companies', AdminCompanyController::class)->middleware('permission:manage.companies');
+        Route::apiResource('references', AdminReferenceController::class)->except('show')->middleware('permission:manage.references');
         // Medical centres the same way (MedicalCenterPolicy "manage"): deleted only while
         // no passport names one. Adding one is open to the passport team (data-entry route).
-        Route::apiResource('medical-centers', MedicalCenterController::class)->except(['show', 'store']);
+        Route::apiResource('medical-centers', MedicalCenterController::class)->except(['show', 'store'])->middleware('permission:manage.medical_centers');
         // Recruitment agents (RecruitmentAgentPolicy "manage"): never deleted, deactivated instead.
-        Route::apiResource('recruitment-agents', RecruitmentAgentController::class)->only(['index', 'store', 'update']);
+        Route::apiResource('recruitment-agents', RecruitmentAgentController::class)->only(['index', 'store', 'update'])->middleware('permission:agents.list');
     });
 
     // Staff accounts: admins manage the heads, accounts and data entry users; the accounts head
@@ -173,6 +188,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/passports/{passport}/agent-assignments', [AgentAssignmentController::class, 'index'])->name('passports.agent-assignments.index');
         Route::post('/passports/{passport}/agent-assignments', [AgentAssignmentController::class, 'store'])->name('passports.agent-assignments.store');
         Route::post('/agent-assignments/bulk', [AgentAssignmentController::class, 'bulk'])->name('agent-assignments.bulk');
+        // Ask to undo the approved agent of the ticked passports (the operations head approves:
+        // back to Waiting for Agent).
+        Route::post('/agent-undo-requests/bulk', [AgentUndoController::class, 'bulk'])->name('agent-undo-requests.bulk');
         // The Passport Entry List tabs: no agent, and per approved agent.
         Route::get('/agent-counts', AgentCountsController::class)->name('agent-counts');
 
@@ -257,17 +275,29 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('reports')->name('reports.')->middleware('role:data_entry,accounts,admin')->group(function () {
         // Passport counts over every passport, for the dashboard cards.
         Route::get('/summary', SummaryReportController::class)->name('summary');
-        Route::get('/companies', [CompanyReportController::class, 'index'])->name('companies.index');
-        Route::get('/companies/{company}/passports', [CompanyReportController::class, 'passports'])->name('companies.passports');
+    });
+
+    // The report pages: each opened by the roles Settings → Permissions allows (every staff
+    // role by default). The company list and the reference options also feed the company and
+    // reference filters of the other reports.
+    Route::prefix('reports')->name('reports.')->group(function () {
+        Route::middleware('permission:report.companies,report.all_passports,report.returned_passports')->group(function () {
+            Route::get('/companies', [CompanyReportController::class, 'index'])->name('companies.index');
+            Route::get('/companies/{company}/passports', [CompanyReportController::class, 'passports'])->name('companies.passports');
+        });
         // The All Passports overview (lean, read only; same filters as view=overview).
-        Route::get('/passports', [PassportEntryController::class, 'index'])->name('passports');
+        Route::get('/passports', [PassportEntryController::class, 'index'])->middleware('permission:report.all_passports')->name('passports');
         // Passports returned to their owners (read only; undo is on the data-entry route).
-        Route::get('/returned-passports', ReturnedPassportController::class)->name('returned-passports');
-        // Options of the company report's "Filter by reference" dropdown.
-        Route::get('/references', ReferenceOptionsController::class)->name('references.index');
+        Route::get('/returned-passports', ReturnedPassportController::class)->middleware('permission:report.returned_passports')->name('returned-passports');
+        // Options of the reports' "Filter by reference" dropdown.
+        Route::get('/references', ReferenceOptionsController::class)
+            ->middleware('permission:report.companies,report.references,report.all_passports,report.returned_passports')
+            ->name('references.index');
         // The reference-wise report (like the company report, without quota or balance).
-        Route::get('/reference-report', [ReferenceReportController::class, 'index'])->name('reference-report.index');
-        Route::get('/reference-report/{reference}/passports', [ReferenceReportController::class, 'passports'])->name('reference-report.passports');
+        Route::middleware('permission:report.references')->group(function () {
+            Route::get('/reference-report', [ReferenceReportController::class, 'index'])->name('reference-report.index');
+            Route::get('/reference-report/{reference}/passports', [ReferenceReportController::class, 'passports'])->name('reference-report.passports');
+        });
     });
 
     Route::prefix('operation-head')->name('operation-head.')->middleware('role:operation_head')->group(function () {
@@ -275,18 +305,32 @@ Route::middleware('auth:sanctum')->group(function () {
             'area' => 'operation-head',
             'message' => "Welcome, {$request->user()->name}.",
         ]))->name('dashboard');
+    });
 
+    // Passport page: undo the approval of the passport's agent (back to waiting for approval).
+    // Settings → Permissions: Undo an agent approval (the operations head by default).
+    Route::prefix('operation-head')->name('operation-head.')->middleware('permission:agents.undo_approval')->group(function () {
+        Route::post('/passports/{passport}/agent-approval/undo', [AgentApprovalController::class, 'undo'])->name('passports.agent-approval.undo');
+    });
+
+    // Recruitment Agent Approvals (and the undo agent requests): the roles Settings →
+    // Permissions allows (the operations head by default). Nobody decides their own.
+    Route::prefix('operation-head')->name('operation-head.')->middleware('permission:agents.approvals')->group(function () {
         // Agent Approvals: approve a recruitment agent assignment or return it for correction.
         Route::get('/agent-approvals', [AgentApprovalController::class, 'index'])->name('agent-approvals.index');
         Route::get('/agent-approvals/summary', [AgentApprovalController::class, 'summary'])->name('agent-approvals.summary');
         Route::post('/agent-approvals/bulk-approve', [AgentApprovalController::class, 'bulkApprove'])->name('agent-approvals.bulk-approve');
         // Reference-wise: the references waiting, and approve all of one reference.
         Route::get('/agent-approvals/references', [AgentApprovalController::class, 'references'])->name('agent-approvals.references');
+        // Agent-wise counts (the Approved agent tab).
+        Route::get('/agent-approvals/agents', [AgentApprovalController::class, 'agents'])->name('agent-approvals.agents');
         Route::post('/agent-approvals/approve-reference', [AgentApprovalController::class, 'approveReference'])->name('agent-approvals.approve-reference');
         Route::post('/agent-approvals/{assignment}/approve', [AgentApprovalController::class, 'approve'])->name('agent-approvals.approve');
         Route::post('/agent-approvals/{assignment}/return', [AgentApprovalController::class, 'sendBack'])->name('agent-approvals.return');
-        // Passport page: undo the approval of the passport's agent (back to waiting for approval).
-        Route::post('/passports/{passport}/agent-approval/undo', [AgentApprovalController::class, 'undo'])->name('passports.agent-approval.undo');
+        // Data entry's undo requests: approve (back to Waiting for Agent) or reject.
+        Route::get('/agent-undo-requests', [AgentUndoController::class, 'index'])->name('agent-undo-requests.index');
+        Route::post('/agent-undo-requests/bulk-approve', [AgentUndoController::class, 'bulkApprove'])->name('agent-undo-requests.bulk-approve');
+        Route::post('/agent-undo-requests/{assignment}/reject', [AgentUndoController::class, 'reject'])->name('agent-undo-requests.reject');
     });
 
     // The money summary on the dashboard: the accounts head, admin and super admin
@@ -297,12 +341,14 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // The payment report: every passport with its reference, company, payment status and the
     // receipts behind it. The accounts head and the super admin only (not admins).
-    Route::middleware('role:accounts_head,super_admin')->group(function () {
-        Route::get('/payment-report', PaymentReportController::class)->name('payment-report');
-        Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])->name('payment-report.rates');
-    });
-    // Passport prices (company rates, reference rates, special prices): the accounts head only.
-    Route::prefix('payment-report')->name('payment-report.')->middleware('role:accounts_head')->group(function () {
+    // Settings → Permissions: Payment Report (the accounts head by default).
+    Route::get('/payment-report', PaymentReportController::class)->middleware('permission:report.payment')->name('payment-report');
+    // The rates: the Payment Report and the Party Rates page.
+    Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])
+        ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.rates');
+    // Passport prices (company rates, reference rates, special prices): Settings → Permissions
+    // "Set passport prices" (the accounts head by default).
+    Route::prefix('payment-report')->name('payment-report.')->middleware('permission:accounts.set_prices')->group(function () {
         Route::put('/rates/companies/{company}', [PassportRatesController::class, 'company'])->name('rates.company');
         Route::put('/rates/references', [PassportRatesController::class, 'reference'])->name('rates.reference');
         Route::put('/passports/{passport}/price', [PassportRatesController::class, 'passport'])->name('passports.price');
@@ -314,7 +360,11 @@ Route::middleware('auth:sanctum')->group(function () {
             'message' => "Welcome, {$request->user()->name}.",
         ]))->name('dashboard');
 
-        // Agent Changes: does a passport moved to another agent still count for the old one?
+    });
+
+    // Agent Changes: does a passport moved to another agent still count for the old one? The
+    // roles Settings → Permissions allows (the accounts head by default).
+    Route::prefix('accounts-head')->name('accounts-head.')->middleware('permission:agents.changes')->group(function () {
         Route::get('/agent-changes', [AgentChangeController::class, 'index'])->name('agent-changes.index');
         Route::get('/agent-changes/summary', [AgentChangeController::class, 'summary'])->name('agent-changes.summary');
         Route::post('/agent-changes/{assignment}/decide', [AgentChangeController::class, 'decide'])->name('agent-changes.decide');
@@ -324,12 +374,15 @@ Route::middleware('auth:sanctum')->group(function () {
     // team sees its own entries; approvers are the accounts head, admin and super admin
     // (App\Policies\AccountsEntryPolicy). Admins reach accounts only through this page.
     Route::prefix('accounts')->name('accounts.')->middleware('role:accounts,admin')->group(function () {
-        Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
-        Route::get('/approvals/summary', [ApprovalController::class, 'summary'])->name('approvals.summary');
-        Route::post('/approvals/{type}/{id}/approve', [ApprovalController::class, 'approve'])
-            ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.approve');
-        Route::post('/approvals/{type}/{id}/return', [ApprovalController::class, 'sendBack'])
-            ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.return');
+        // Approvals / My entries (Settings → Permissions; the accounts team and the approvers).
+        Route::middleware('permission:accounts.approvals')->group(function () {
+            Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
+            Route::get('/approvals/summary', [ApprovalController::class, 'summary'])->name('approvals.summary');
+            Route::post('/approvals/{type}/{id}/approve', [ApprovalController::class, 'approve'])
+                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.approve');
+            Route::post('/approvals/{type}/{id}/return', [ApprovalController::class, 'sendBack'])
+                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.return');
+        });
         // The copy of a bill an owner paid with a company loan (approvers need to see it too).
         Route::get('/owner-loan-bills/{bill}/copy', [OwnerLoanController::class, 'billCopy'])->name('owner-loan-bills.copy');
     });
@@ -344,42 +397,59 @@ Route::middleware('auth:sanctum')->group(function () {
         // Party / client management (clients and owners) and their ledgers.
         // Only the accounts head deletes, and only a party or owner with no passports and
         // nothing in accounts (PartyPolicy "delete"); any other one is deactivated.
-        Route::apiResource('parties', PartyController::class);
-        Route::get('/parties/{party}/ledger', PartyLedgerController::class)->name('parties.ledger');
-        Route::get('/parties/{party}/passports', PartyPassportsController::class)->name('parties.passports');
-        // Receivable and refund lines entered by hand (payments come from cash receipts).
-        Route::post('/parties/{party}/transactions', [PartyTransactionController::class, 'store'])->name('parties.transactions.store');
-        Route::patch('/party-transactions/{transaction}', [PartyTransactionController::class, 'update'])->name('party-transactions.update');
-        Route::delete('/party-transactions/{transaction}', [PartyTransactionController::class, 'destroy'])->name('party-transactions.destroy');
+        // Each page opened by the roles Settings → Permissions allows (the accounts team by
+        // default). The party list and the cash settings also feed the cash and loan forms.
+        Route::get('/parties', [PartyController::class, 'index'])
+            ->middleware('permission:accounts.parties,accounts.cash,accounts.owner_loans')->name('parties.index');
+        Route::get('/parties/{party}', [PartyController::class, 'show'])
+            ->middleware('permission:accounts.parties,accounts.cash,accounts.owner_loans')->name('parties.show');
+        Route::middleware('permission:accounts.parties')->group(function () {
+            Route::post('/parties', [PartyController::class, 'store'])->name('parties.store');
+            Route::match(['put', 'patch'], '/parties/{party}', [PartyController::class, 'update'])->name('parties.update');
+            Route::delete('/parties/{party}', [PartyController::class, 'destroy'])->name('parties.destroy');
+            Route::get('/parties/{party}/ledger', PartyLedgerController::class)->name('parties.ledger');
+            Route::get('/parties/{party}/passports', PartyPassportsController::class)->name('parties.passports');
+            // Receivable and refund lines entered by hand (payments come from cash receipts).
+            Route::post('/parties/{party}/transactions', [PartyTransactionController::class, 'store'])->name('parties.transactions.store');
+            Route::patch('/party-transactions/{transaction}', [PartyTransactionController::class, 'update'])->name('party-transactions.update');
+            Route::delete('/party-transactions/{transaction}', [PartyTransactionController::class, 'destroy'])->name('party-transactions.destroy');
+        });
 
         // Cash management. Every cash write runs through App\Services\CashBook, so cash in
         // hand, the bank and mobile banking never go negative on any day.
-        Route::apiResource('cash-receipts', CashReceiptController::class);
-        // Business types, countries and the default country for the cash receive form.
-        Route::get('/receipt-options', ReceiptOptionsController::class)->name('receipt-options');
-        Route::apiResource('cash-payments', CashPaymentController::class);
-        Route::apiResource('cash-transfers', CashTransferController::class);
-        Route::get('/cash-book', [CashBookController::class, 'index'])->name('cash-book');
-        // What the company spent: expense payments and approved owner loan bills (export=csv).
-        Route::get('/expenses', ExpenseController::class)->name('expenses');
+        Route::middleware('permission:accounts.cash')->group(function () {
+            Route::apiResource('cash-receipts', CashReceiptController::class);
+            // Business types, countries and the default country for the cash receive form.
+            Route::get('/receipt-options', ReceiptOptionsController::class)->name('receipt-options');
+            Route::apiResource('cash-payments', CashPaymentController::class);
+            Route::apiResource('cash-transfers', CashTransferController::class);
+            Route::get('/cash-book', [CashBookController::class, 'index'])->name('cash-book');
+            // What the company spent: expense payments and approved owner loan bills (export=csv).
+            Route::get('/expenses', ExpenseController::class)->name('expenses');
+        });
         // Loans the company gave owners (each open until the owner returns the money or shows
         // bills paid with it), and the owners' capital. Bills carry a copy of the bill.
-        Route::get('/owner-loans', [OwnerLoanController::class, 'index'])->name('owner-loans');
-        Route::post('/owner-loans/{loan}/bills', [OwnerLoanController::class, 'storeBill'])->name('owner-loans.bills.store');
-        // POST (not PUT): a new copy may be uploaded with the edit (multipart).
-        Route::post('/owner-loan-bills/{bill}', [OwnerLoanController::class, 'updateBill'])->name('owner-loan-bills.update');
-        Route::delete('/owner-loan-bills/{bill}', [OwnerLoanController::class, 'destroyBill'])->name('owner-loan-bills.destroy');
+        Route::middleware('permission:accounts.owner_loans')->group(function () {
+            Route::get('/owner-loans', [OwnerLoanController::class, 'index'])->name('owner-loans');
+            Route::post('/owner-loans/{loan}/bills', [OwnerLoanController::class, 'storeBill'])->name('owner-loans.bills.store');
+            // POST (not PUT): a new copy may be uploaded with the edit (multipart).
+            Route::post('/owner-loan-bills/{bill}', [OwnerLoanController::class, 'updateBill'])->name('owner-loan-bills.update');
+            Route::delete('/owner-loan-bills/{bill}', [OwnerLoanController::class, 'destroyBill'])->name('owner-loan-bills.destroy');
+        });
         // The opening cash in hand (set by the accounts head) and today's balance.
-        Route::get('/cash-settings', [CashBookController::class, 'show'])->name('cash-settings.show');
+        Route::get('/cash-settings', [CashBookController::class, 'show'])
+            ->middleware('permission:accounts.cash,accounts.owner_loans')->name('cash-settings.show');
 
         // Recruitment agent ledgers: what the company paid each agent (no rate, no due).
-        Route::get('/recruitment-agents', [AgentPaymentsController::class, 'index'])->name('recruitment-agents.index');
-        Route::get('/recruitment-agents/{recruitmentAgent}', [AgentPaymentsController::class, 'show'])->name('recruitment-agents.show');
+        Route::middleware('permission:accounts.agent_payments')->group(function () {
+            Route::get('/recruitment-agents', [AgentPaymentsController::class, 'index'])->name('recruitment-agents.index');
+            Route::get('/recruitment-agents/{recruitmentAgent}', [AgentPaymentsController::class, 'show'])->name('recruitment-agents.show');
+        });
     });
 
-    // The recruitment agent report (passport counts, no money): the operations head, the
-    // accounts head and data entry (RecruitmentAgentPolicy "viewReport").
-    Route::prefix('agent-report')->name('agent-report.')->middleware('role:operation_head,accounts_head,data_entry')->group(function () {
+    // The recruitment agent report (passport counts, no money): every staff role
+    // (RecruitmentAgentPolicy "viewReport"). "role" with no arguments: any active user.
+    Route::prefix('agent-report')->name('agent-report.')->middleware('permission:report.agents')->group(function () {
         Route::get('/', [AgentReportController::class, 'index'])->name('index');
         Route::get('/{agent}/passports', [AgentReportController::class, 'passports'])
             ->where('agent', 'none|[0-9]+')->name('passports');

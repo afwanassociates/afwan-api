@@ -391,6 +391,7 @@ describe('list', function () {
         // count + page + passport countries + references + companies + company countries
         // + step records + the date rules (app_settings, read once when first needed; no
         // longer at boot, so the app boots without a database) + the current recruitment agent
-        expect(DB::getQueryLog())->toHaveCount(12);
+        // + the role permissions (Settings → Permissions, read once per request)
+        expect(DB::getQueryLog())->toHaveCount(13);
     })->with([2, 15]);
 });

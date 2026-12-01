@@ -359,7 +359,7 @@ describe('agent report', function () {
         $this->getJson('/api/agent-report')->assertJsonPath('data.agents.0.counted', 2);
     });
 
-    it('shows passports without an agent; open to data entry, closed to accounts users and admins', function () {
+    it('shows passports without an agent; open to every staff role', function () {
         agentPassport();
         Sanctum::actingAs($this->head);
         $this->getJson('/api/agent-report')->assertJsonPath('data.no_agent.current', 1);
@@ -369,9 +369,10 @@ describe('agent report', function () {
         $this->getJson('/api/agent-report')->assertOk();
         $this->getJson('/api/agent-report/none/passports')->assertOk();
 
-        foreach ([User::factory()->accounts()->create(), User::factory()->admin()->create()] as $user) {
-            Sanctum::actingAs($user);
-            $this->getJson('/api/agent-report')->assertForbidden();
+        foreach (['accounts', 'accountsHead', 'admin', 'superAdmin'] as $role) {
+            Sanctum::actingAs(User::factory()->{$role}()->create());
+            $this->getJson('/api/agent-report')->assertOk();
+            $this->getJson('/api/agent-report/none/passports')->assertOk();
         }
     });
 });

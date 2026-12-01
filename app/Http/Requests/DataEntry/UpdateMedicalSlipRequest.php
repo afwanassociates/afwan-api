@@ -14,8 +14,9 @@ use Illuminate\Validation\Rules\Exists;
  * be sent; null clears it (only allowed before a result is recorded, checked
  * in App\Services\MedicalService). No ordering rule against the medical date.
  *
- * medical_date and medical_center_id are required with a slip date: the date
- * (today or earlier) the passport goes / went for its medical, and its centre.
+ * medical_date and medical_center_id are optional here: they are entered in
+ * step 1 of "Mark as FIT" (PATCH /medical-date). When sent, the date must be
+ * today or earlier and the centre active (or the passport's current one).
  */
 class UpdateMedicalSlipRequest extends FormRequest
 {
@@ -28,10 +29,9 @@ class UpdateMedicalSlipRequest extends FormRequest
     {
         return [
             'medical_slip_date' => ['present', 'nullable', 'date_format:Y-m-d'],
-            // Saving a slip needs its medical date and centre (clearing the slip, null, does not).
-            'medical_center_id' => ['required_with:medical_slip_date', 'nullable', 'integer', $this->selectableCenter()],
+            'medical_center_id' => ['sometimes', 'nullable', 'integer', $this->selectableCenter()],
             // "Today" is the Dhaka calendar date, not UTC's.
-            'medical_date' => ['required_with:medical_slip_date', 'nullable', 'date_format:Y-m-d', 'before_or_equal:'.LocalDate::today()->toDateString()],
+            'medical_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'before_or_equal:'.LocalDate::today()->toDateString()],
         ];
     }
 
@@ -44,8 +44,6 @@ class UpdateMedicalSlipRequest extends FormRequest
     {
         return [
             'medical_slip_date.present' => 'The medical slip date is required.',
-            'medical_date.required_with' => 'Enter the medical date.',
-            'medical_center_id.required_with' => 'Choose the medical center.',
             'medical_date.before_or_equal' => 'The medical date cannot be in the future.',
             'medical_center_id.exists' => 'The selected medical centre does not exist or is inactive.',
         ];

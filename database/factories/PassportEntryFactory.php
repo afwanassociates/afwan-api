@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\Company;
+use App\Models\MedicalCenter;
 use App\Models\Party;
 use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
@@ -149,6 +150,8 @@ class PassportEntryFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'medical_slip_date' => $date,
+            // A slip saved before the centre moved to step 1 of "Mark as FIT" has one.
+            'medical_center_id' => $attributes['medical_center_id'] ?? MedicalCenter::factory(),
         ]);
     }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\DataEntry\BulkStepRequest;
 use App\Models\PassportStepRecord;
 use App\Services\StepBulkService;
+use App\Support\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 
@@ -20,6 +21,7 @@ class StepBulkController extends Controller
     public function __invoke(BulkStepRequest $request, string $step, StepBulkService $bulk): JsonResponse
     {
         Gate::authorize('viewAny', PassportStepRecord::class);
+        abort_unless(Permissions::allows($request->user(), 'steps.record'), 403, 'You may not record step actions.');
 
         return response()->json($bulk->run(
             $step,

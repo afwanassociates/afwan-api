@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\MedicalCenter;
 use App\Models\MedicalRecord;
+use App\Models\PassportActivity;
 use App\Models\PassportEntry;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -102,7 +104,7 @@ describe('recording', function () {
         $someoneElse = User::factory()->dataEntry()->create();
         Sanctum::actingAs($clerk);
 
-        $this->patchJson("/api/data-entry/passports/{$passport->id}/medical-date", ['medical_date' => '2026-04-20'])->assertOk();
+        $this->patchJson("/api/data-entry/passports/{$passport->id}/medical-date", ['medical_date' => '2026-04-20', 'medical_center_id' => MedicalCenter::factory()->create()->id])->assertOk();
         $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", [
             'result' => 'fit',
             'issue_date' => '2026-04-20',
@@ -255,15 +257,83 @@ describe('validation', function () {
         expect($passport->fresh()->medical_date->toDateString())->toBe('2026-04-20');
     });
 
-    it('needs the medical date before the result', function () {
+    it('needs the medical date before a fit result', function () {
         $passport = receivedPassport();
         Sanctum::actingAs(User::factory()->dataEntry()->create());
 
-        $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", ['result' => 'unfit'])
+        $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", ['result' => 'fit', 'issue_date' => '2026-04-20', 'expiry_date' => '2026-07-20'])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['medical_date' => 'Enter the medical date before recording the medical result.']);
 
         expect(MedicalRecord::count())->toBe(0);
+    });
+
+    it('records an unfit result without a medical date for today (Dhaka)', function () {
+        $passport = receivedPassport();
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+
+        $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", ['result' => 'unfit'])
+            ->assertCreated()
+            ->assertJsonPath('data.medical_date', '2026-05-01')
+            ->assertJsonPath('passport.medical_status', 'unfit');
+
+        expect($passport->fresh()->medical_date->toDateString())->toBe('2026-05-01');
+    });
+
+    it('keeps the medical date already saved for an unfit result', function () {
+        $passport = receivedPassport(['medical_date' => '2026-04-20']);
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+
+        $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", ['result' => 'unfit'])
+            ->assertCreated()
+            ->assertJsonPath('data.medical_date', '2026-04-20');
+    });
+
+    it('needs the medical centre (step 1) before the first fit result', function () {
+        $passport = receivedPassport(['medical_date' => '2026-04-20']);
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+
+        $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", ['result' => 'fit', 'issue_date' => '2026-04-20', 'expiry_date' => '2026-07-20'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['medical_center_id' => 'Choose the medical center before recording the medical result.']);
+
+        expect(MedicalRecord::count())->toBe(0);
+    });
+
+    it('does not block a re-test fit of an older passport without a centre', function () {
+        $passport = receivedPassport(['medical_date' => '2026-04-10']);
+        MedicalRecord::factory()->for($passport)->unfit()->on('2026-04-10')->create();
+        PassportEntry::query()->whereKey($passport->id)->update(['medical_date' => '2026-04-20']);
+        Sanctum::actingAs(User::factory()->operationHead()->create());
+
+        $this->postJson("/api/data-entry/passports/{$passport->id}/medical-result", ['result' => 'fit', 'issue_date' => '2026-04-20', 'expiry_date' => '2026-07-20'])
+            ->assertCreated();
+    });
+
+    it('saves step 1: the medical date and centre together, logged once', function () {
+        $passport = receivedPassport();
+        $center = MedicalCenter::factory()->create(['name' => 'Step One Center']);
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+
+        $this->patchJson("/api/data-entry/passports/{$passport->id}/medical-date", ['medical_date' => '2026-04-20', 'medical_center_id' => $center->id])
+            ->assertOk()
+            ->assertJsonPath('data.medical_date', '2026-04-20')
+            ->assertJsonPath('data.medical_status', 'pending');
+
+        expect($passport->fresh()->medical_center_id)->toBe($center->id)
+            ->and(PassportActivity::query()->where('passport_entry_id', $passport->id)->where('action', 'medical_details')->sole()->title)->toBe('Medical details added');
+    });
+
+    it('refuses an inactive medical centre in step 1', function () {
+        $passport = receivedPassport();
+        $center = MedicalCenter::factory()->create(['is_active' => false]);
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+
+        $this->patchJson("/api/data-entry/passports/{$passport->id}/medical-date", ['medical_date' => '2026-04-20', 'medical_center_id' => $center->id])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['medical_center_id']);
+
+        expect($passport->fresh()->medical_date)->toBeNull();
     });
 
     it('validates the result', function (array $payload) {

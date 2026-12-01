@@ -10,6 +10,7 @@ use App\Models\PassportReturn;
 use App\Support\Like;
 use App\Support\LocalDate;
 use App\Support\Normalize;
+use App\Support\Permissions;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -19,8 +20,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ReturnedPassportController extends Controller
 {
     /**
-     * The returns in force (undone ones are only in the passport history),
-     * newest return first. export=csv downloads every row with the same filters.
+     * The returns in force (undone ones are only in the passport history), reference-wise:
+     * by reference name (passports without one last), newest return first within each.
+     * meta.reference_counts: how many returns each reference has with these filters (every
+     * page). export=csv downloads every row with the same filters and order.
      */
     public function __invoke(ReturnedPassportsRequest $request, Workflow $workflow): AnonymousResourceCollection|StreamedResponse
     {
@@ -39,17 +42,36 @@ class ReturnedPassportController extends Controller
                 ->when($request->validated('company_id'), fn (Builder $query, int|string $id) => $query->where('company_id', (int) $id))
                 ->when($request->validated('reference_id'), fn (Builder $query, int|string $id) => $query->where('reference_id', (int) $id)))
             ->when($request->validated('date_from'), fn (Builder $query, string $date) => $query->where('return_date', '>=', $date))
-            ->when($request->validated('date_to'), fn (Builder $query, string $date) => $query->where('return_date', '<=', $date))
+            ->when($request->validated('date_to'), fn (Builder $query, string $date) => $query->where('return_date', '<=', $date));
+
+        // Reference-wise: the reference's name, no reference last.
+        $referenceName = '(select parties.name from passport_entries left join parties on parties.id = passport_entries.reference_id where passport_entries.id = passport_returns.passport_entry_id)';
+        $ordered = (clone $query)
+            ->orderByRaw("{$referenceName} is null")
+            ->orderByRaw($referenceName)
             ->orderByDesc('return_date')
             ->orderByDesc('id');
 
         if ($request->validated('export') === 'csv') {
-            return $this->csv($query, $workflow);
+            Permissions::authorizeExport($request->user());
+
+            return $this->csv($ordered, $workflow);
         }
 
+        $counts = PassportReturn::query()
+            ->whereIn('passport_returns.id', (clone $query)->select('passport_returns.id'))
+            ->join('passport_entries', 'passport_entries.id', '=', 'passport_returns.passport_entry_id')
+            ->groupBy('passport_entries.reference_id')
+            ->selectRaw('passport_entries.reference_id as reference_id, count(*) as returns')
+            ->get()
+            ->map(fn ($row) => [
+                'reference_id' => $row->reference_id === null ? null : (int) $row->reference_id,
+                'count' => (int) $row->returns,
+            ])->values();
+
         return ReturnedPassportResource::collection(
-            $query->paginate($request->integer('per_page', 15))->withQueryString(),
-        );
+            $ordered->paginate($request->integer('per_page', 15))->withQueryString(),
+        )->additional(['meta' => ['reference_counts' => $counts]]);
     }
 
     /**

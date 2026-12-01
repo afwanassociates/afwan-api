@@ -203,6 +203,19 @@ class Workflow
     }
 
     /**
+     * The step pages after medical (Calling, Visa, …), key => label, in order. Read from the
+     * config only (no database), for Settings → Permissions.
+     *
+     * @return array<string, string>
+     */
+    public function recordStepLabels(): array
+    {
+        $labels = array_column($this->configSteps(), 'label', 'key');
+
+        return array_combine($this->recordStepKeys(), array_map(fn (string $key) => $labels[$key] ?? $key, $this->recordStepKeys()));
+    }
+
+    /**
      * Keys of the enabled steps after medical, which keep step records, in order.
      *
      * @return list<string>

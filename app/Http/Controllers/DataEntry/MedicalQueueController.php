@@ -5,6 +5,7 @@ namespace App\Http\Controllers\DataEntry;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DataEntry\ListMedicalQueueRequest;
 use App\Models\PassportEntry;
+use App\Support\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 
@@ -17,6 +18,7 @@ class MedicalQueueController extends Controller
     public function __invoke(ListMedicalQueueRequest $request): JsonResponse
     {
         Gate::authorize('viewAny', PassportEntry::class);
+        Permissions::authorizeTeamPage($request->user(), 'flow.medical');
 
         $page = PassportEntry::query()
             ->select(['id', 'passport_name', 'passport_number', 'passport_received_date'])

@@ -3,11 +3,13 @@
 use App\Enums\StepStatus;
 use App\Models\Company;
 use App\Models\MedicalRecord;
+use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\PassportReturn;
 use App\Models\PassportStepRecord;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
 /**
@@ -237,8 +239,10 @@ describe('undo return', function () {
 describe('returned passports list', function () {
     it('lists the returned passports for every role, with undo for the operations head only', function (string $role, bool $canUndo) {
         $company = Company::factory()->create(['name' => 'Gulf Builders']);
-        $returned = visaPendingPassport(['company_id' => $company->id, 'passport_name' => 'KARIM MIAH']);
-        $other = visaPendingPassport(['passport_name' => 'SALMA BEGUM']);
+        // One reference: newest return first within it.
+        $reference = Party::factory()->create();
+        $returned = visaPendingPassport(['company_id' => $company->id, 'passport_name' => 'KARIM MIAH', 'reference_id' => $reference->id]);
+        $other = visaPendingPassport(['passport_name' => 'SALMA BEGUM', 'reference_id' => $reference->id]);
         $inWorkflow = visaPendingPassport();
 
         Sanctum::actingAs(User::factory()->operationHead()->create(['name' => 'Head One']));
@@ -271,6 +275,31 @@ describe('returned passports list', function () {
         'accounts' => ['accounts', false],
         'admin' => ['admin', false],
     ]);
+
+    it('lists reference-wise (A to Z, no reference last) with each reference\'s count', function () {
+        $shamim = Party::factory()->create(['name' => 'Shamim Ahmed']);
+        $abdul = Party::factory()->create(['name' => 'Abdul Halim']);
+        $s1 = visaPendingPassport(['reference_id' => $shamim->id]);
+        $a1 = visaPendingPassport(['reference_id' => $abdul->id]);
+        $s2 = visaPendingPassport(['reference_id' => $shamim->id]);
+        $none = visaPendingPassport();
+        DB::table('passport_entries')->where('id', $none->id)->update(['reference_id' => null]);
+
+        Sanctum::actingAs(User::factory()->operationHead()->create());
+        $this->postJson("/api/data-entry/passports/{$s1->id}/return", returnPayload(['return_date' => '2026-04-10']))->assertOk();
+        $this->postJson("/api/data-entry/passports/{$a1->id}/return", returnPayload(['return_date' => '2026-04-12']))->assertOk();
+        $this->postJson("/api/data-entry/passports/{$s2->id}/return", returnPayload(['return_date' => '2026-04-20']))->assertOk();
+        $this->postJson("/api/data-entry/passports/{$none->id}/return", returnPayload(['return_date' => '2026-04-25']))->assertOk();
+
+        $response = $this->getJson('/api/reports/returned-passports')->assertOk();
+        expect(array_column(array_column($response->json('data'), 'passport'), 'id'))->toBe([$a1->id, $s2->id, $s1->id, $none->id])
+            ->and($response->json('meta.total'))->toBe(4);
+
+        $counts = collect($response->json('meta.reference_counts'))->pluck('count', 'reference_id');
+        expect($counts[$shamim->id])->toBe(2)
+            ->and($counts[$abdul->id])->toBe(1)
+            ->and($counts[''])->toBe(1);
+    });
 
     it('leaves undone returns out and downloads as CSV', function () {
         $undone = visaPendingPassport();

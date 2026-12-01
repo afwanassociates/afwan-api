@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\ApprovalService;
 use App\Support\ApprovalQueue;
+use App\Support\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -55,7 +56,7 @@ class ApprovalController extends Controller
         return response()->json(['data' => [
             'pending' => ApprovalQueue::count(ApprovalStatus::Pending, $this->onlyMine($request)),
             'returned_mine' => ApprovalQueue::count(ApprovalStatus::Rejected, $user),
-            'is_approver' => $user->hasRole(...UserRole::approvers()),
+            'is_approver' => Permissions::allows($user, 'accounts.approve'),
         ]]);
     }
 
@@ -94,7 +95,7 @@ class ApprovalController extends Controller
     {
         $user = $request->user();
 
-        return $user->hasRole(...UserRole::approvers()) ? null : $user;
+        return Permissions::allows($user, 'accounts.approve') ? null : $user;
     }
 
     /**
@@ -102,6 +103,7 @@ class ApprovalController extends Controller
      */
     private function authorizeTeam(Request $request): void
     {
-        abort_unless($request->user()->hasRole(...UserRole::accountsTeam(), ...UserRole::approvers()), 403);
+        abort_unless($request->user()->hasRole(...UserRole::accountsTeam(), ...UserRole::approvers())
+            || Permissions::allows($request->user(), 'accounts.approve'), 403);
     }
 }

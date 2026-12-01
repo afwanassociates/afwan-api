@@ -5,6 +5,7 @@ namespace App\Policies;
 use App\Enums\UserRole;
 use App\Models\Company;
 use App\Models\User;
+use App\Support\Permissions;
 
 /**
  * The passport team searches and creates company records; only the operations
@@ -32,11 +33,11 @@ class CompanyPolicy
     }
 
     /**
-     * Manage the full list, including inactive records.
+     * Manage the full list, including inactive records (Settings → Permissions: Companies).
      */
     public function manage(User $user): bool
     {
-        return $user->hasRole(...UserRole::passportManagers());
+        return Permissions::allows($user, 'manage.companies');
     }
 
     public function update(User $user, Company $company): bool

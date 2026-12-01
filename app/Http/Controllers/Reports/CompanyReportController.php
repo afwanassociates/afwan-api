@@ -13,6 +13,7 @@ use App\Models\Party;
 use App\Support\CompanyReport;
 use App\Support\LocalDate;
 use App\Support\PassportOverviewCsv;
+use App\Support\Permissions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -35,6 +36,8 @@ class CompanyReportController extends Controller
         $query = $this->report->query($request->validated());
 
         if ($request->validated('export') === 'csv') {
+            Permissions::authorizeExport($request->user());
+
             return $this->csv($query);
         }
 
@@ -67,6 +70,9 @@ class CompanyReportController extends Controller
         Gate::authorize('viewReport', Company::class);
 
         $export = $request->validated('export') === 'csv';
+        if ($export) {
+            Permissions::authorizeExport($request->user());
+        }
 
         $passports = $company->passportEntries()
             ->with($export ? PassportOverviewResource::RELATIONS : PassportEntryResource::RELATIONS)

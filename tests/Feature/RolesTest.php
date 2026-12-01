@@ -39,7 +39,8 @@ describe('role hierarchy', function () {
         $this->getJson('/api/roles')->assertOk()->assertJsonPath('data.*.value', $assignable);
     })->with([
         'super admin' => ['super_admin', ['admin', 'accounts_head', 'operation_head', 'accounts', 'data_entry']],
-        'admin' => ['admin', ['accounts_head', 'operation_head', 'accounts', 'data_entry']],
+        // Users are not the admin's any more (the super admin manages them).
+        'admin' => ['admin', []],
         'accounts head' => ['accounts_head', ['accounts']],
         'operations head' => ['operation_head', ['data_entry']],
         'accounts' => ['accounts', []],
@@ -110,19 +111,18 @@ describe('role hierarchy', function () {
         $this->getJson('/api/data-entry/workflow/config')->assertOk()->assertJsonStructure(['data' => ['steps']]);
     })->with(['dataEntry', 'operationHead', 'accounts', 'accountsHead', 'admin', 'superAdmin']);
 
-    it('lets an admin manage the operations head', function () {
-        $head = User::factory()->operationHead()->create();
+    it('lets the super admin manage the heads; the admin manages no users', function () {
+        $opsHead = User::factory()->operationHead()->create();
+        $accountsHead = User::factory()->accountsHead()->create();
+
         Sanctum::actingAs(User::factory()->admin()->create());
+        $this->getJson('/api/admin/users')->assertForbidden();
+        $this->patchJson("/api/admin/users/{$opsHead->id}", ['is_active' => false])->assertForbidden();
+        $this->postJson("/api/admin/users/{$accountsHead->id}/reset-password", ['password' => 'new-secret-22'])->assertForbidden();
+        expect($opsHead->fresh()->is_active)->toBeTrue();
 
-        $this->patchJson("/api/admin/users/{$head->id}", ['is_active' => false])->assertOk();
-    });
-
-    it('lets an admin manage accounts heads, but not other admins', function () {
-        $head = User::factory()->accountsHead()->create();
-        $other = User::factory()->admin()->create();
-        Sanctum::actingAs(User::factory()->admin()->create());
-
-        $this->patchJson("/api/admin/users/{$head->id}", ['is_active' => false])->assertOk();
-        $this->patchJson("/api/admin/users/{$other->id}", ['is_active' => false])->assertForbidden();
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->patchJson("/api/admin/users/{$opsHead->id}", ['is_active' => false])->assertOk();
+        $this->patchJson("/api/admin/users/{$accountsHead->id}", ['is_active' => false])->assertOk();
     });
 });

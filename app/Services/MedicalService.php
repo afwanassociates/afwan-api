@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\MedicalResult;
-use App\Enums\UserRole;
 use App\Exceptions\WorkflowException;
 use App\Models\MedicalCenter;
 use App\Models\MedicalRecord;
@@ -14,6 +13,7 @@ use App\Models\User;
 use App\Support\AgentGate;
 use App\Support\DateRules;
 use App\Support\LocalDate;
+use App\Support\Permissions;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -31,15 +31,17 @@ class MedicalService
     public function __construct(protected WorkflowService $workflow) {}
 
     /**
-     * Set the date the passport goes (or went) for its medical. Needs the
-     * medical slip date first. Once a result is recorded only the operations
-     * head may change it, to start a re-test. Nothing else changes.
+     * Set the date the passport goes (or went) for its medical and, when
+     * given, its medical centre (step 1 of "Mark as FIT"; the re-test sends
+     * only the date). Needs the medical slip date first. Once a result is
+     * recorded only the operations head may change them, to start a re-test.
+     * Nothing else changes.
      *
      * @throws ValidationException when there is no slip date, or a result locks the date
      */
-    public function updateMedicalDate(PassportEntry $passport, string $medicalDate, User $actor): PassportEntry
+    public function updateMedicalDate(PassportEntry $passport, string $medicalDate, User $actor, ?int $centerId = null): PassportEntry
     {
-        return DB::transaction(function () use ($passport, $medicalDate, $actor) {
+        return DB::transaction(function () use ($passport, $medicalDate, $actor, $centerId) {
             $locked = $this->lock($passport);
             AgentGate::assertApproved($locked);
 
@@ -49,19 +51,35 @@ class MedicalService
                 ]);
             }
 
-            if (! $actor->hasRole(...UserRole::passportManagers())
+            if (! Permissions::allows($actor, 'medical.retest')
                 && MedicalRecord::query()->where('passport_entry_id', $locked->id)->exists()) {
                 throw ValidationException::withMessages([
                     'medical_date' => 'The medical date cannot be changed once a medical result is recorded.',
                 ]);
             }
 
-            // Query builder update: only the medical date changes, not updated_at or updated_by.
-            PassportEntry::withTrashed()->whereKey($locked->id)->toBase()->update(['medical_date' => $medicalDate]);
-            $passport->setAttribute('medical_date', $medicalDate)->syncOriginalAttribute('medical_date');
-            PassportActivity::record($locked, 'medical', 'medical_date', $locked->medical_date ? 'Medical date changed' : 'Medical date added', [
-                ['label' => 'Medical date', 'value' => $medicalDate, 'type' => 'date'],
-            ], $actor);
+            $values = ['medical_date' => $medicalDate];
+            if ($centerId !== null) {
+                $values['medical_center_id'] = $centerId;
+            }
+
+            // Query builder update: only these columns change, not updated_at or updated_by.
+            PassportEntry::withTrashed()->whereKey($locked->id)->toBase()->update($values);
+            foreach ($values as $column => $value) {
+                $passport->setAttribute($column, $value)->syncOriginalAttribute($column);
+            }
+
+            if ($centerId === null) {
+                PassportActivity::record($locked, 'medical', 'medical_date', $locked->medical_date ? 'Medical date changed' : 'Medical date added', [
+                    ['label' => 'Medical date', 'value' => $medicalDate, 'type' => 'date'],
+                ], $actor);
+            } else {
+                $edited = $locked->medical_date !== null && $locked->medical_center_id !== null;
+                PassportActivity::record($locked, 'medical', 'medical_details', $edited ? 'Medical details changed' : 'Medical details added', [
+                    ['label' => 'Medical date', 'value' => $medicalDate, 'type' => 'date'],
+                    ['label' => 'Medical center', 'value' => MedicalCenter::withTrashed()->find($centerId)?->name],
+                ], $actor);
+            }
 
             return $passport;
         });
@@ -96,9 +114,28 @@ class MedicalService
                 ]);
             }
 
+            $hasResult = MedicalRecord::query()->where('passport_entry_id', $locked->id)->exists();
+
+            // Unfit is a simple confirm: without a medical date it is recorded for today
+            // (the passport keeps that date, like one entered in step 1).
+            if ($result === MedicalResult::Unfit && $locked->medical_date === null) {
+                $today = LocalDate::today()->toDateString();
+                PassportEntry::withTrashed()->whereKey($locked->id)->toBase()->update(['medical_date' => $today]);
+                $locked->setAttribute('medical_date', $today)->syncOriginalAttribute('medical_date');
+                $passport->setAttribute('medical_date', $today)->syncOriginalAttribute('medical_date');
+            }
+
             if ($locked->medical_date === null) {
                 throw ValidationException::withMessages([
                     'medical_date' => 'Enter the medical date before recording the medical result.',
+                ]);
+            }
+
+            // The first fit result needs step 1 (medical date and centre). Re-tests of older
+            // passports saved before the centre was required are not blocked.
+            if ($result === MedicalResult::Fit && ! $hasResult && $locked->medical_center_id === null) {
+                throw ValidationException::withMessages([
+                    'medical_center_id' => 'Choose the medical center before recording the medical result.',
                 ]);
             }
 
@@ -167,7 +204,7 @@ class MedicalService
                 if ($values['medical_date'] === $locked->medical_date?->toDateString()) {
                     unset($values['medical_date']);
                 } elseif (MedicalRecord::query()->where('passport_entry_id', $locked->id)->exists()
-                    && ($values['medical_date'] === null || ! $actor?->hasRole(...UserRole::passportManagers()))) {
+                    && ($values['medical_date'] === null || ! ($actor && Permissions::allows($actor, 'medical.retest')))) {
                     throw ValidationException::withMessages([
                         'medical_date' => 'The medical date cannot be changed once a medical result is recorded.',
                     ]);
@@ -226,7 +263,13 @@ class MedicalService
     {
         $assignments = PassportAgentAssignment::query()->where('passport_entry_id', $passport->id);
 
-        if ((clone $assignments)->current()->exists()) {
+        $current = (clone $assignments)->current()->first();
+        if ($current && $current->undo_requested_at !== null) {
+            throw ValidationException::withMessages([
+                'medical_slip_date' => 'An undo of the recruitment agent is waiting for the Operations Head. The medical slip waits until it is decided.',
+            ]);
+        }
+        if ($current) {
             return;
         }
 

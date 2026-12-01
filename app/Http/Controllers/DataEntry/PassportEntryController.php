@@ -21,6 +21,7 @@ use App\Support\Like;
 use App\Support\LocalDate;
 use App\Support\Normalize;
 use App\Support\PassportOverviewCsv;
+use App\Support\Permissions;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -44,6 +45,13 @@ class PassportEntryController extends Controller
     {
         // The read-only overview is open to accounts too; every other list is not.
         Gate::authorize($request->isOverview() ? 'viewOverview' : 'viewAny', PassportEntry::class);
+        // The passport team's pages (Settings → Permissions): Medical, and the Passport Entry List
+        // (stage=passport, or the older mode=passport_entered).
+        if ($request->isMedicalMode()) {
+            Permissions::authorizeTeamPage($request->user(), 'flow.medical');
+        } elseif (! $request->isOverview() && ($request->validated('stage') === 'passport' || $request->isPassportEntered())) {
+            Permissions::authorizeTeamPage($request->user(), 'flow.entry_list');
+        }
 
         $search = trim((string) $request->validated('q'));
         $reference = trim((string) $request->validated('reference'));
@@ -132,6 +140,8 @@ class PassportEntryController extends Controller
 
         // All Passports: export=csv downloads every row with the same searches.
         if ($overview && $request->validated('export') === 'csv') {
+            Permissions::authorizeExport($request->user());
+
             return $csv->download($entries);
         }
 
@@ -166,7 +176,7 @@ class PassportEntryController extends Controller
 
             if ($agentId !== null) {
                 if (! $request->user()->can('assign', [PassportAgentAssignment::class, $entry])) {
-                    throw ValidationException::withMessages(['recruitment_agent_id' => 'Only data entry assigns the recruitment agent.']);
+                    throw ValidationException::withMessages(['recruitment_agent_id' => 'You may not assign the recruitment agent.']);
                 }
                 $agents->assign($entry, [
                     'recruitment_agent_id' => (int) $agentId,

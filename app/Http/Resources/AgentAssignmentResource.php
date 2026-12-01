@@ -37,6 +37,11 @@ class AgentAssignmentResource extends JsonResource
             'approved_at' => $this->approved_at,
             'approval_undone_by' => $person('approvalUndoer'),
             'approval_undone_at' => $this->approval_undone_at,
+            'undo_requested_by' => $person('undoRequester'),
+            'undo_requested_at' => $this->undo_requested_at,
+            'undo_reason' => $this->undo_reason,
+            'removed_by' => $person('remover'),
+            'removed_at' => $this->removed_at,
             'returned_by' => $person('returner'),
             'returned_at' => $this->returned_at,
             'return_reason' => $this->return_reason,
@@ -70,6 +75,7 @@ class AgentAssignmentResource extends JsonResource
             ] : null),
             'can' => [
                 'approve' => $request->user()?->can('approve', $this->resource) ?? false,
+                'decide_undo' => $this->undo_requested_at !== null && ($request->user()?->can('decideUndo', $this->resource) ?? false),
             ],
             'created_at' => $this->created_at,
         ];

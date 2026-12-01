@@ -121,14 +121,18 @@ function fakeScan(string $type = 'jpg', ?string $name = null, int $padKb = 1): U
 }
 
 /**
- * Record a medical result the way the SPA does: set the passport's medical
- * date, then post the result (a fit one issued on the medical date and valid
- * for the usual 3 months). Returns the date response when that fails,
- * otherwise the result response.
+ * Record a medical result the way the SPA does: step 1 saves the passport's
+ * medical date and centre (its current one, else an active one), then the
+ * result is posted (a fit one issued on the medical date and valid for the
+ * usual 3 months). Returns the date response when that fails, otherwise the
+ * result response.
  */
 function recordMedical(int $passportId, string $medicalDate, string $result): TestResponse
 {
-    $date = test()->patchJson("/api/data-entry/passports/{$passportId}/medical-date", ['medical_date' => $medicalDate]);
+    $centerId = PassportEntry::withTrashed()->whereKey($passportId)->value('medical_center_id')
+        ?? MedicalCenter::query()->where('is_active', true)->value('id')
+        ?? MedicalCenter::factory()->create()->id;
+    $date = test()->patchJson("/api/data-entry/passports/{$passportId}/medical-date", ['medical_date' => $medicalDate, 'medical_center_id' => $centerId]);
 
     if (! $date->isOk()) {
         return $date;

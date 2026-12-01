@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Accounts\ListExpensesRequest;
 use App\Models\CashPayment;
 use App\Services\ExpenseReport;
+use App\Support\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -25,6 +26,8 @@ class ExpenseController extends Controller
         $query = $report->query($filters);
 
         if ($request->validated('export') === 'csv') {
+            Permissions::authorizeExport($request->user());
+
             return $report->csv($query);
         }
 

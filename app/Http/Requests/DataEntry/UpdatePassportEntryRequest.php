@@ -14,6 +14,14 @@ use Illuminate\Contracts\Validation\ValidationRule;
 class UpdatePassportEntryRequest extends StorePassportEntryRequest
 {
     /**
+     * Editing is checked by the controller (PassportEntryPolicy "update"), not "Add Passport".
+     */
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    /**
      * Get the validation rules that apply to the request.
      *
      * @return array<string, array<int, ValidationRule|string>>
