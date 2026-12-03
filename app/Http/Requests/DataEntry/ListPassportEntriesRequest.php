@@ -110,6 +110,9 @@ class ListPassportEntriesRequest extends FormRequest
             // "completed" included (All Passports filters by any step).
             'stage' => ['sometimes', Rule::in($stages)],
             'stage_status' => ['sometimes', Rule::in(Workflow::STAGE_STATUSES)],
+            // All Passports' "Returned" step: only the passports returned to their owners
+            // (every other list leaves them out).
+            'returned' => $overview ? ['sometimes', 'boolean'] : ['exclude'],
             'received_to' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:received_from'],
             // The date of the passport's current step status (stage_status_date),
             // e.g. All Passports' Today / This week / This month.
@@ -120,8 +123,8 @@ class ListPassportEntriesRequest extends FormRequest
             'direction' => $overview || $this->isMedicalMode() ? ['exclude'] : ['sometimes', Rule::in(['asc', 'desc'])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
             'view' => ['sometimes', 'nullable', Rule::in([self::OVERVIEW])],
-            // The overview only: the whole list (same searches) as a CSV download.
-            'export' => $overview ? ['sometimes', 'nullable', Rule::in(['csv'])] : ['exclude'],
+            // All Passports and the Medical page: the whole list (same searches) as a CSV download.
+            'export' => $overview || $this->isMedicalMode() ? ['sometimes', 'nullable', Rule::in(['csv'])] : ['exclude'],
         ];
     }
 

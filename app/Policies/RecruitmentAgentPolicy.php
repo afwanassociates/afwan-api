@@ -50,10 +50,11 @@ class RecruitmentAgentPolicy
     }
 
     /**
-     * An agent's payments and paid total: the accounts team only.
+     * An agent's payments and paid total (read-only): Agent Payments on Settings → Permissions
+     * (the accounts team, the admin and the super admin by default).
      */
     public function viewPayments(User $user): bool
     {
-        return $user->hasRole(...UserRole::accountsTeam());
+        return Permissions::allows($user, 'accounts.agent_payments');
     }
 }

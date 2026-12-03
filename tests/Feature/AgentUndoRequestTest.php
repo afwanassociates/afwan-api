@@ -225,3 +225,14 @@ it('a removed agent is no longer counted in the agent report', function () {
 
     $this->getJson("/api/agent-report/{$agentId}/passports")->assertOk()->assertJsonCount(0, 'data');
 });
+
+it('shows the passport\'s recruitment agent on All Passports', function () {
+    $passport = undoRequestPassport();
+    $assignment = currentAssignment($passport);
+    $agent = $assignment->agent;
+    Sanctum::actingAs(User::factory()->operationHead()->create());
+
+    $row = collect($this->getJson('/api/reports/passports?view=overview&medical_status=all')->assertOk()->json('data'))
+        ->firstWhere('id', $passport->id);
+    expect($row['agent'])->toBe(['id' => $agent->id, 'name' => $agent->name, 'code' => $agent->code, 'pending' => false]);
+});

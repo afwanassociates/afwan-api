@@ -20,14 +20,16 @@ describe('payment report', function () {
         $this->theirs = $make($this->other, 1);
     });
 
-    it('is for the accounts head and the super admin only', function (string $state, int $code) {
+    it('is for the super admin, the admin and the accounts head by default', function (string $state, int $code) {
         Sanctum::actingAs(User::factory()->{$state}()->create());
         $this->getJson('/api/payment-report')->assertStatus($code);
     })->with([
         ['accountsHead', 200],
         ['superAdmin', 200],
-        ['admin', 403],
+        ['admin', 200],
         ['accounts', 403],
+        ['operationHead', 403],
+        ['dataEntry', 403],
     ]);
 
     it('groups by reference, then company with the amount paid, then passport', function () {

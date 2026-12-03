@@ -148,3 +148,29 @@ describe('other callers', function () {
         $this->getJson('/api/data-entry/passports?sort=bogus')->assertUnprocessable()->assertJsonValidationErrors('sort');
     });
 });
+
+describe('CSV export', function () {
+    it('downloads the tab with the same searches as the list', function () {
+        $pending = medicalTabPassport('pending', ['passport_name' => 'KARIM PENDING', 'passport_number' => 'QWERTYUI']);
+        medicalTabPassport('pending', ['passport_name' => 'RAHIM PENDING', 'passport_number' => 'ASDFGHJK']);
+        medicalTabPassport('fit', ['passport_name' => 'SALAM FIT']);
+
+        $csv = $this->get('/api/data-entry/passports?mode=medical&medical_status=pending&export=csv')
+            ->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8')->streamedContent();
+        expect($csv)->toStartWith("\xEF\xBB\xBF".'No.,"Passport name","Passport number",Company,Reference,"Recruitment agent","Medical slip date","Medical center","Medical date",Result,"Valid until",Status')
+            ->toContain('KARIM PENDING')->toContain('RAHIM PENDING')->not->toContain('SALAM FIT')
+            ->toContain('01-04-2026');
+
+        $searched = $this->get("/api/data-entry/passports?mode=medical&medical_status=pending&export=csv&q={$pending->entry_no}")->streamedContent();
+        expect($searched)->toContain('KARIM PENDING')->not->toContain('RAHIM PENDING');
+
+        $fit = $this->get('/api/data-entry/passports?mode=medical&medical_status=fit&export=csv')->streamedContent();
+        expect($fit)->toContain('SALAM FIT')->toContain(',Fit,');
+    });
+
+    it('needs the CSV export permission', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+
+        $this->get('/api/data-entry/passports?mode=medical&export=csv')->assertForbidden();
+    });
+});

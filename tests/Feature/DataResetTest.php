@@ -8,6 +8,7 @@ use App\Models\PassportEntry;
 use App\Models\PassportStepRecord;
 use App\Models\User;
 use App\Services\DataReset;
+use App\Support\PassportLedger;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -225,5 +226,37 @@ describe('delete all data', function () {
 
         $this->deleteJson("/api/super-admin/data-reset/backups/{$name}")->assertNoContent();
         $this->getJson('/api/super-admin/data-reset')->assertJsonPath('data.backups', []);
+    });
+});
+
+describe('passport price lines after a money-only reset', function () {
+    it('puts back each priced passport\'s price line, and a restore still works', function () {
+        $priced = PassportEntry::factory()->withoutAgent()->create(['created_at' => '2026-09-15 20:30:00']);
+        DB::table('passport_entries')->where('id', $priced->id)->update(['price' => 45000, 'price_source' => 'company']);
+        PassportLedger::sync($priced->fresh());
+        $unpriced = PassportEntry::factory()->withoutAgent()->create();
+        $handEntered = DB::table('party_transactions')->insertGetId([
+            'party_id' => $priced->reference_id, 'date' => '2026-10-01', 'type' => 'receivable', 'amount' => 100,
+            'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+
+        $this->postJson('/api/super-admin/data-reset', resetPayload(['groups' => ['transactions']]))
+            ->assertOk()
+            ->assertJsonPath('data.deleted.passport_price_lines_rebuilt', 1);
+
+        // The hand-entered line is gone; the passport's price line is back (dated its entry day, Dhaka).
+        $lines = DB::table('party_transactions')->get();
+        expect($lines)->toHaveCount(1)
+            ->and($lines[0]->passport_entry_id)->toBe($priced->id)
+            ->and((float) $lines[0]->amount)->toBe(45000.0)
+            ->and(substr((string) $lines[0]->date, 0, 10))->toBe('2026-09-16')
+            ->and(DB::table('party_transactions')->where('passport_entry_id', $unpriced->id)->exists())->toBeFalse();
+
+        // Restoring the backup replaces the price line with the backup's own (one line per passport).
+        $this->artisan('app:restore-data-backup', ['file' => 'data-backup-2026-10-25-143005.tar.gz', '--force' => true])
+            ->assertSuccessful();
+        expect(DB::table('party_transactions')->where('passport_entry_id', $priced->id)->count())->toBe(1)
+            ->and(DB::table('party_transactions')->where('id', $handEntered)->exists())->toBeTrue();
     });
 });

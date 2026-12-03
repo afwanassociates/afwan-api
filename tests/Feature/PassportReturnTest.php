@@ -128,12 +128,18 @@ describe('returning a passport', function () {
             ->and($this->getJson('/api/data-entry/medical/queue')->json('data.*.id'))->not->toContain($pending->id)
             ->and($this->getJson('/api/data-entry/workflow/summary')->json('data.step2.pending'))->toBe(0);
 
-        // Only the Returned Passports page lists them.
+        // All Passports lists every passport, returned ones too ("All steps"); any other step
+        // leaves them out.
         expect($this->getJson('/api/reports/passports?view=overview&medical_status=all')->assertOk()->json('data.*.id'))
+            ->toContain($entered->id, $pending->id)
+            ->and($this->getJson('/api/reports/passports?view=overview&medical_status=all&stage=passport')->assertOk()->json('data.*.id'))
             ->not->toContain($entered->id)
-            ->not->toContain($pending->id)
             ->and($this->getJson('/api/reports/returned-passports')->assertOk()->json('data.*.passport.id'))
             ->toContain($entered->id, $pending->id);
+
+        // All Passports' "Returned" step (returned=1) lists only them.
+        expect($this->getJson('/api/reports/passports?view=overview&medical_status=all&returned=1')->assertOk()->json('data.*.id'))
+            ->toEqualCanonicalizing([$entered->id, $pending->id]);
     });
 
     it('is for the operations head only', function (string $role) {

@@ -12,6 +12,7 @@ use App\Support\AgentReport;
 use App\Support\Like;
 use App\Support\LocalDate;
 use App\Support\Normalize;
+use App\Support\PassportSearch;
 use App\Support\Permissions;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -61,11 +62,11 @@ class AgentApprovalController extends Controller
                 $request->integer('reference_id'),
                 fn (Builder $p, int $id) => $p->where('reference_id', $id),
             ))
+            // Digits only: the passport's SL, exactly; else its name or number, or the agent's name.
             ->when($search !== '', fn (Builder $q) => $q->where(fn (Builder $q) => $q
-                ->whereHas('passportEntry', fn (Builder $p) => $p
-                    ->where('passport_name', 'like', Like::contains($search))
-                    ->orWhere('passport_number', 'like', Like::contains((string) Normalize::passportNumber($search))))
-                ->orWhereHas('agent', fn (Builder $a) => $a->where('name', 'like', Like::contains($search)))))
+                ->whereHas('passportEntry', fn (Builder $p) => PassportSearch::apply($p, $search))
+                ->when(! PassportSearch::isSerial($search), fn (Builder $q) => $q
+                    ->orWhereHas('agent', fn (Builder $a) => $a->where('name', 'like', Like::contains($search))))))
             ->with([...self::RELATIONS, 'passportEntry.reference', 'passportEntry.company'])
             ->orderBy('id', $status === AgentAssignmentStatus::Pending->value ? 'asc' : 'desc');
 

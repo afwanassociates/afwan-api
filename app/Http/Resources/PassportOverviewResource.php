@@ -26,7 +26,8 @@ class PassportOverviewResource extends JsonResource
      * @var list<string>
      */
     // stepRecords: the status line reads the flight booking while BMET is open.
-    public const RELATIONS = ['country', 'reference', 'company.country', 'creator', 'currentMedical', 'stepRecords', 'currentReturn.returner'];
+    // currentAgentAssignment / pendingAgentAssignment: the recruitment agent column.
+    public const RELATIONS = ['country', 'reference', 'company.country', 'creator', 'currentMedical', 'stepRecords', 'currentReturn.returner', 'currentAgentAssignment.agent', 'pendingAgentAssignment.agent'];
 
     /**
      * Transform the resource into an array.
@@ -69,6 +70,24 @@ class PassportOverviewResource extends JsonResource
             ...$this->scanFlag($this->resource),
             'latest_status' => app(Workflow::class)->latestStatus($this->resource),
             'returned' => $this->currentReturn ? ReturnedPassportResource::summary($this->currentReturn) : null,
+            // The recruitment agent: the approved one, else the one waiting for approval.
+            'agent' => $this->agentSummary(),
         ];
+    }
+
+    /**
+     * @return array{id: int, name: string, code: string, pending: bool}|null
+     */
+    private function agentSummary(): ?array
+    {
+        $assignment = $this->currentAgentAssignment ?? $this->pendingAgentAssignment;
+        $agent = $assignment?->agent;
+
+        return $agent ? [
+            'id' => $agent->id,
+            'name' => $agent->name,
+            'code' => $agent->code,
+            'pending' => $this->currentAgentAssignment === null,
+        ] : null;
     }
 }

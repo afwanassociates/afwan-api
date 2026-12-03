@@ -20,7 +20,7 @@ class ListPartiesRequest extends FormRequest
             'type' => ['sometimes', 'nullable', Rule::in(PartyType::values())],
             'kind' => ['sometimes', 'nullable', Rule::enum(PartyKind::class)],
             'is_active' => ['sometimes', 'boolean'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
         ];
     }
 }

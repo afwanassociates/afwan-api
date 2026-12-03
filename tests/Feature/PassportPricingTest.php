@@ -17,14 +17,15 @@ describe('passport prices and dues', function () {
         Sanctum::actingAs(User::factory()->accountsHead()->create());
     });
 
-    it('lets only the accounts head change prices; the super admin reads them', function (string $role, int $read, int $write) {
+    it('lets only the accounts head change prices; the super admin and the admin read them', function (string $role, int $read, int $write) {
         Sanctum::actingAs(User::factory()->{$role}()->create());
         $this->getJson('/api/payment-report/rates')->assertStatus($read);
         $this->putJson("/api/payment-report/rates/companies/{$this->glove->id}", ['rate' => 45000])->assertStatus($write);
     })->with([
         ['accountsHead', 200, 200],
         ['superAdmin', 200, 403],
-        ['admin', 403, 403],
+        // The admin opens the Payment Report (and its rates) by default, but sets no price.
+        ['admin', 200, 403],
         ['accounts', 403, 403],
     ]);
 

@@ -46,9 +46,8 @@ class StepList
         $bookingDateTo = trim((string) ($filters['booking_date_to'] ?? ''));
 
         $query
-            ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $query) => $query
-                ->where('passport_entries.passport_name', 'like', Like::contains($search))
-                ->orWhere('passport_entries.passport_number', 'like', Like::contains((string) Normalize::passportNumber($search)))))
+            // Digits only: the SL, exactly; else the name or passport number.
+            ->when($search !== '', fn (Builder $query) => PassportSearch::apply($query, $search))
             ->when($company !== '', fn (Builder $query) => $query->whereHas('company', fn (Builder $query) => $query->where('name', 'like', Like::contains($company))))
             ->when($reference !== '', fn (Builder $query) => $query->whereHas('reference', fn (Builder $query) => $query->where('name', 'like', Like::contains($reference))))
             ->when($filters['company_id'] ?? null, fn (Builder $query, int|string $id) => $query->where('passport_entries.company_id', (int) $id))

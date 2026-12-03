@@ -7,9 +7,8 @@ use App\Http\Requests\Reports\ReturnedPassportsRequest;
 use App\Http\Resources\ReturnedPassportResource;
 use App\Models\PassportEntry;
 use App\Models\PassportReturn;
-use App\Support\Like;
 use App\Support\LocalDate;
-use App\Support\Normalize;
+use App\Support\PassportSearch;
 use App\Support\Permissions;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
@@ -36,9 +35,8 @@ class ReturnedPassportController extends Controller
             ->whereNull('undone_at')
             ->whereHas('passportEntry', fn (Builder $query) => $query
                 ->whereColumn('passport_entries.current_return_id', 'passport_returns.id')
-                ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $query) => $query
-                    ->where('passport_name', 'like', Like::contains($search))
-                    ->orWhere('passport_number', 'like', Like::contains((string) Normalize::passportNumber($search)))))
+                // Digits only: the SL, exactly; else the name or passport number.
+                ->when($search !== '', fn (Builder $query) => PassportSearch::apply($query, $search))
                 ->when($request->validated('company_id'), fn (Builder $query, int|string $id) => $query->where('company_id', (int) $id))
                 ->when($request->validated('reference_id'), fn (Builder $query, int|string $id) => $query->where('reference_id', (int) $id)))
             ->when($request->validated('date_from'), fn (Builder $query, string $date) => $query->where('return_date', '>=', $date))

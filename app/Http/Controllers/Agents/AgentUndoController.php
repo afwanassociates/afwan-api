@@ -10,6 +10,7 @@ use App\Models\PassportEntry;
 use App\Services\AgentAssignmentService;
 use App\Support\Like;
 use App\Support\Normalize;
+use App\Support\PassportSearch;
 use App\Support\Permissions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -83,11 +84,11 @@ class AgentUndoController extends Controller
             ->whereNull('replaced_by_id')
             ->whereNotNull('undo_requested_at')
             ->whereHas('passportEntry')
+            // Digits only: the passport's SL, exactly; else its name or number, or the agent's name.
             ->when($search !== '', fn (Builder $q) => $q->where(fn (Builder $q) => $q
-                ->whereHas('passportEntry', fn (Builder $p) => $p
-                    ->where('passport_name', 'like', Like::contains($search))
-                    ->orWhere('passport_number', 'like', Like::contains((string) Normalize::passportNumber($search))))
-                ->orWhereHas('agent', fn (Builder $a) => $a->where('name', 'like', Like::contains($search)))))
+                ->whereHas('passportEntry', fn (Builder $p) => PassportSearch::apply($p, $search))
+                ->when(! PassportSearch::isSerial($search), fn (Builder $q) => $q
+                    ->orWhereHas('agent', fn (Builder $a) => $a->where('name', 'like', Like::contains($search))))))
             ->with(self::RELATIONS)
             ->orderBy('undo_requested_at');
 

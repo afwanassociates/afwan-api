@@ -26,7 +26,7 @@ class ListCashReceiptsRequest extends FormRequest
             'receipt_type' => ['sometimes', 'nullable', Rule::in(CashReceiptType::values())],
             'payment_method' => ['sometimes', 'nullable', Rule::in(PaymentMethod::values())],
             'status' => ['sometimes', 'nullable', Rule::in(ApprovalStatus::values())],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
         ];
     }
 }

@@ -222,7 +222,7 @@ describe('overview list', function () {
 
         expect(array_keys($item))->toBe([
             'id', 'entry_no', 'passport_name', 'passport_number', 'date_of_birth', 'country', 'passport_expiry_date',
-            'company', 'reference', 'passport_received_date', 'entered_by', 'created_at', 'has_scan', 'latest_status', 'returned',
+            'company', 'reference', 'passport_received_date', 'entered_by', 'created_at', 'has_scan', 'latest_status', 'returned', 'agent',
         ])
             ->and($item)->not->toHaveKeys(['current_medical', 'workflow', 'warnings', 'medical_status', 'can'])
             ->and(array_keys($item['reference']))->toBe(['id', 'name', 'type'])
@@ -372,8 +372,9 @@ describe('overview list', function () {
         }
 
         // count + page + country + reference + company + company country
-        // + creator + current medical + step records.
-        expect($countQueries())->toBe($few)->toBe(9);
+        // + creator + current medical + step records + approved agent + its agent
+        // + pending agent (with no pending one, its agent is not looked up).
+        expect($countQueries())->toBe($few)->toBe(12);
     });
 
     it('keeps the data-entry list closed to accounts and guests', function () {
@@ -555,5 +556,26 @@ describe('company filter', function () {
         $this->getJson('/api/data-entry/passports?view=overview&company='.str_repeat('a', 101))
             ->assertUnprocessable()
             ->assertJsonValidationErrors('company');
+    });
+});
+
+describe('search', function () {
+    it('finds the passport with that SL (entry no.) when the search is digits only', function () {
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+        // Letters-only passport numbers, so only the SL can match the digits.
+        $first = overviewPassport('fit', attributes: ['passport_number' => 'QWERTYUI']);
+        $second = overviewPassport('pending', attributes: ['passport_number' => 'ASDFGHJK']);
+
+        expect(overview("q={$second->entry_no}")->json('data.*.id'))->toBe([$second->id]);
+    });
+
+    it('treats digits as an SL only: a passport number holding them is not listed', function () {
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+        $target = overviewPassport('fit', attributes: ['passport_number' => 'QWERTYUI']);
+        $other = overviewPassport('pending', attributes: ['passport_number' => "A{$target->entry_no}{$target->entry_no}99"]);
+
+        expect(overview("q={$target->entry_no}")->json('data.*.id'))->toBe([$target->id])
+            ->and(overview('q=QWERTY')->json('data.*.id'))->toBe([$target->id])
+            ->and($other->id)->not->toBe($target->id);
     });
 });

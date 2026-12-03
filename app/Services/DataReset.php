@@ -3,7 +3,11 @@
 namespace App\Services;
 
 use App\Console\Commands\ResetBusinessData;
+use App\Models\PartyTransaction;
+use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\LocalDate;
+use App\Support\PassportLedger;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -138,6 +142,13 @@ class DataReset
                 DB::table('cash_settings')->update(['opening_balance' => 0, 'opening_date' => null, 'updated_by' => null]);
             }
 
+            // The ledgers went but the passports stay ("Accounts transactions" alone): put back each
+            // priced passport's price line (a system line that mirrors the passport's price, not
+            // money anyone entered), so the reference ledgers agree with the Payment Report again.
+            if (in_array('party_transactions', $tables, true) && ! in_array('passport_entries', $tables, true)) {
+                $counts['passport_price_lines_rebuilt'] = $this->rebuildPassportPriceLines();
+            }
+
             return $counts;
         });
 
@@ -153,6 +164,24 @@ class DataReset
         ]);
 
         return ['deleted' => $deleted, 'files' => $files, 'backup' => $backup];
+    }
+
+    /**
+     * One receivable line per priced passport not returned (PassportLedger::sync), dated the day
+     * the passport was entered, as when it was first priced. Returns how many lines it made.
+     */
+    protected function rebuildPassportPriceLines(): int
+    {
+        $count = 0;
+        PassportEntry::query()->whereNotNull('price')->whereNull('current_return_id')->with('company')
+            ->each(function (PassportEntry $passport) use (&$count) {
+                PassportLedger::sync($passport);
+                PartyTransaction::query()->where('passport_entry_id', $passport->id)
+                    ->update(['date' => $passport->created_at->copy()->setTimezone(LocalDate::timezone())->toDateString()]);
+                $count++;
+            });
+
+        return $count;
     }
 
     /**
@@ -312,7 +341,10 @@ class DataReset
         // Parents first (the reverse of the delete order).
         $tables = array_reverse(array_keys($data['tables']));
         foreach ($tables as $table) {
-            if (! ($addedParties && $table === 'parties') && DB::table($table)->exists()) {
+            // The passport price lines a money-only reset put back (system lines, rebuilt from the
+            // prices) do not count: the backup's own lines replace them.
+            $rows = DB::table($table)->when($table === 'party_transactions', fn ($query) => $query->whereNull('passport_entry_id'));
+            if (! ($addedParties && $table === 'parties') && $rows->exists()) {
                 throw new RuntimeException("The table {$table} is not empty; restore only puts data back into empty tables.");
             }
         }
@@ -326,6 +358,9 @@ class DataReset
             // passport_entries and medical_records point at each other (current_medical_id), so
             // no insert order satisfies both: check keys only once everything from the (one,
             // consistent) backup is back.
+            if (in_array('party_transactions', $tables, true)) {
+                DB::table('party_transactions')->whereNotNull('passport_entry_id')->delete();
+            }
             Schema::disableForeignKeyConstraints();
             try {
                 foreach ($tables as $table) {
@@ -339,6 +374,12 @@ class DataReset
             }
             if (isset($data['cash_settings'])) {
                 DB::table('cash_settings')->where('id', 1)->update($data['cash_settings']);
+            }
+            // A priced passport the backup has no price line for (priced after the backup): its line.
+            if (in_array('party_transactions', $tables, true)) {
+                PassportEntry::query()->whereNotNull('price')->whereNull('current_return_id')
+                    ->whereNotIn('id', DB::table('party_transactions')->whereNotNull('passport_entry_id')->select('passport_entry_id'))
+                    ->with('company')->each(fn (PassportEntry $passport) => PassportLedger::sync($passport));
             }
 
             return $counts;

@@ -430,5 +430,12 @@ describe('agent payments', function () {
             Sanctum::actingAs($user);
             $this->getJson("/api/accounts/recruitment-agents/{$agent->id}")->assertForbidden();
         }
+
+        // Agent Payments is read-only, so the admin and the super admin open it too.
+        foreach ([User::factory()->admin()->create(), User::factory()->superAdmin()->create()] as $user) {
+            Sanctum::actingAs($user);
+            $this->getJson('/api/accounts/recruitment-agents')->assertOk()->assertJsonPath('data.0.total_paid', 7500);
+            $this->getJson("/api/accounts/recruitment-agents/{$agent->id}")->assertOk();
+        }
     });
 });

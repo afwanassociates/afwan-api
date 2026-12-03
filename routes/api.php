@@ -340,8 +340,8 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // The payment report: every passport with its reference, company, payment status and the
-    // receipts behind it. The accounts head and the super admin only (not admins).
-    // Settings → Permissions: Payment Report (the accounts head by default).
+    // receipts behind it. Settings → Permissions: Payment Report (the super admin, admin and
+    // accounts head by default).
     Route::get('/payment-report', PaymentReportController::class)->middleware('permission:report.payment')->name('payment-report');
     // The rates: the Payment Report and the Party Rates page.
     Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])
@@ -439,12 +439,14 @@ Route::middleware('auth:sanctum')->group(function () {
         // The opening cash in hand (set by the accounts head) and today's balance.
         Route::get('/cash-settings', [CashBookController::class, 'show'])
             ->middleware('permission:accounts.cash,accounts.owner_loans')->name('cash-settings.show');
+    });
 
-        // Recruitment agent ledgers: what the company paid each agent (no rate, no due).
-        Route::middleware('permission:accounts.agent_payments')->group(function () {
-            Route::get('/recruitment-agents', [AgentPaymentsController::class, 'index'])->name('recruitment-agents.index');
-            Route::get('/recruitment-agents/{recruitmentAgent}', [AgentPaymentsController::class, 'show'])->name('recruitment-agents.show');
-        });
+    // Recruitment agent ledgers: what the company paid each agent (no rate, no due). Read-only,
+    // so outside the accounts team's group: whoever has Agent Payments on Settings → Permissions
+    // (the accounts team, the admin and the super admin by default).
+    Route::prefix('accounts')->name('accounts.')->middleware('permission:accounts.agent_payments')->group(function () {
+        Route::get('/recruitment-agents', [AgentPaymentsController::class, 'index'])->name('recruitment-agents.index');
+        Route::get('/recruitment-agents/{recruitmentAgent}', [AgentPaymentsController::class, 'show'])->name('recruitment-agents.show');
     });
 
     // The recruitment agent report (passport counts, no money): every staff role

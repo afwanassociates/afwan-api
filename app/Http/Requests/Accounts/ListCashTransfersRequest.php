@@ -21,7 +21,7 @@ class ListCashTransfersRequest extends FormRequest
             'to' => ['sometimes', 'nullable', 'date_format:Y-m-d', ...($this->filled('from') ? ['after_or_equal:from'] : [])],
             'direction' => ['sometimes', 'nullable', Rule::in(TransferDirection::values())],
             'status' => ['sometimes', 'nullable', Rule::in(ApprovalStatus::values())],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
         ];
     }
 }

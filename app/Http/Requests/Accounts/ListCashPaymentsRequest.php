@@ -27,7 +27,7 @@ class ListCashPaymentsRequest extends FormRequest
             'payment_type' => ['sometimes', 'nullable', Rule::in(CashPaymentType::values())],
             'payment_method' => ['sometimes', 'nullable', Rule::in(PaymentMethod::values())],
             'status' => ['sometimes', 'nullable', Rule::in(ApprovalStatus::values())],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
         ];
     }
 }

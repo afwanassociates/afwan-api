@@ -301,3 +301,16 @@ it('lets an accounts user set prices once given "Set passport prices"', function
     // Past the permission check (the rate itself is validated as before).
     expect($this->putJson("/api/payment-report/rates/companies/{$company->id}", ['rate' => 1000])->status())->not->toBe(403);
 });
+
+it('lists each page with its own actions right under it', function () {
+    Sanctum::actingAs(User::factory()->superAdmin()->create());
+
+    $keys = array_column($this->getJson('/api/super-admin/permissions')->assertOk()->json('data.pages'), 'key');
+    $after = fn (string $page, string $action) => array_search($action, $keys, true) > array_search($page, $keys, true);
+
+    expect($keys[array_search('flow.medical', $keys, true) + 1])->toBe('medical.result')
+        ->and($keys[array_search('report.returned_passports', $keys, true) + 1])->toBe('passport.undo_return')
+        ->and($keys[array_search('accounts.cash', $keys, true) + 1])->toBe('accounts.prepare')
+        ->and($after('flow.step.flight', 'steps.record'))->toBeTrue()
+        ->and($keys[0])->toBe('report.payment');
+});

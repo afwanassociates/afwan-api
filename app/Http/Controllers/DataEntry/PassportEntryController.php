@@ -19,8 +19,9 @@ use App\Services\WorkflowService;
 use App\Support\AgentTabs;
 use App\Support\Like;
 use App\Support\LocalDate;
-use App\Support\Normalize;
+use App\Support\MedicalListCsv;
 use App\Support\PassportOverviewCsv;
+use App\Support\PassportSearch;
 use App\Support\Permissions;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
@@ -41,7 +42,7 @@ class PassportEntryController extends Controller
      * mode=medical shows one Medical page tab (medical_status), Pending by slip
      * date oldest first and the other tabs newest first, ignoring sort.
      */
-    public function index(ListPassportEntriesRequest $request, PassportOverviewCsv $csv): AnonymousResourceCollection|StreamedResponse
+    public function index(ListPassportEntriesRequest $request, PassportOverviewCsv $csv, MedicalListCsv $medicalCsv): AnonymousResourceCollection|StreamedResponse
     {
         // The read-only overview is open to accounts too; every other list is not.
         Gate::authorize($request->isOverview() ? 'viewOverview' : 'viewAny', PassportEntry::class);
@@ -84,8 +85,17 @@ class PassportEntryController extends Controller
 
         $entries = PassportEntry::query()
             ->with($overview ? PassportOverviewResource::RELATIONS : PassportEntryResource::RELATIONS)
-            // Returned passports leave every list, All Passports too: they have their own page.
-            ->notReturned()
+            // Returned passports leave every working list: they have their own page. All Passports
+            // shows every passport (returned ones too) under "All steps"; its "Returned" step
+            // (returned=1) lists only them, and any other step leaves them out.
+            ->when(
+                $overview && $request->boolean('returned'),
+                fn (Builder $query) => $query->whereNotNull('passport_entries.current_return_id'),
+                fn (Builder $query) => $query->when(
+                    ! $overview || $request->has('stage') || $request->has('stage_status'),
+                    fn (Builder $query) => $query->notReturned(),
+                ),
+            )
             ->withCurrentMedical()
             // Unfit passports have their own list (medical_status=unfit) and are
             // left out by default; medical_status=all applies no medical filter.
@@ -97,9 +107,8 @@ class PassportEntryController extends Controller
                     fn (Builder $query) => $query->whereMedicalStatus(MedicalStatus::from($medicalStatus)),
                 ),
             )
-            ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $query) => $query
-                ->where('passport_entries.passport_name', 'like', Like::contains($search))
-                ->orWhere('passport_entries.passport_number', 'like', Like::contains((string) Normalize::passportNumber($search)))
+            // Digits only: the SL, exactly; else the name, passport number, reference or company.
+            ->when($search !== '', fn (Builder $query) => PassportSearch::apply($query, $search, fn (Builder $query) => $query
                 ->orWhereHas('reference', fn (Builder $query) => $query->where('name', 'like', Like::contains($search)))
                 ->orWhereHas('company', fn (Builder $query) => $query->where('name', 'like', Like::contains($search)))))
             ->when($reference !== '', fn (Builder $query) => $query->whereHas('reference', fn (Builder $query) => $query->where('name', 'like', Like::contains($reference))))
@@ -143,6 +152,13 @@ class PassportEntryController extends Controller
             Permissions::authorizeExport($request->user());
 
             return $csv->download($entries);
+        }
+
+        // The Medical page: export=csv downloads the tab with the same searches and agent.
+        if ($mode === ListPassportEntriesRequest::MEDICAL && $request->validated('export') === 'csv') {
+            Permissions::authorizeExport($request->user());
+
+            return $medicalCsv->download($entries, (string) $medicalStatus);
         }
 
         $entries = $entries

@@ -8,8 +8,8 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Models\PartyCompanyRate;
 use App\Models\PassportEntry;
-use App\Support\Like;
 use App\Support\PassportPricing;
+use App\Support\PassportSearch;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -65,7 +65,7 @@ class PaymentReportController extends Controller
             'company_id' => ['nullable', 'integer', Rule::exists('companies', 'id')],
             'status' => ['nullable', Rule::in([...self::STATUSES, self::RETURNED])],
             'page' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:300'],
         ]);
         $wanted = $filters['status'] ?? null;
         $statusSql = self::statusSql();
@@ -224,13 +224,8 @@ class PaymentReportController extends Controller
             ->whereNotNull('passport_entries.reference_id')
             ->when($filters['reference_id'] ?? null, fn (Builder $q, int $id) => $q->where('passport_entries.reference_id', $id))
             ->when($filters['company_id'] ?? null, fn (Builder $q, int $id) => $q->where('passport_entries.company_id', $id))
-            ->when($search !== '', function (Builder $q) use ($search) {
-                $pattern = Like::contains($search);
-                $q->where(fn (Builder $q) => $q
-                    ->where('passport_entries.passport_name', 'like', $pattern)
-                    ->orWhere('passport_entries.passport_number', 'like', $pattern)
-                    ->when(ctype_digit($search), fn (Builder $q) => $q->orWhere('passport_entries.entry_no', (int) $search)));
-            });
+            // Digits only: the SL, exactly; else the name or passport number.
+            ->when($search !== '', fn (Builder $q) => PassportSearch::apply($q, $search));
     }
 
     /**

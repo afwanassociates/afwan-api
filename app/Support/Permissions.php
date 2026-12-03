@@ -21,18 +21,19 @@ class Permissions
 {
     /**
      * Every configurable page and action: key => [label, group, default roles, and for an
-     * action the roles it can be given to ("available": the roles that reach its screen;
-     * every role when missing)].
+     * action its page ("parent": a page key, 'flow.steps' for every step page, or null for
+     * the whole group) and the roles it can be given to ("available": the roles that reach
+     * its screen; every role when missing)].
      *
-     * @var array<string, array{label: string, group: string, roles: list<string>, available?: list<string>}>
+     * @var array<string, array{label: string, group: string, roles: list<string>, parent?: string|null, available?: list<string>}>
      */
     public const PAGES = [
+        'report.payment' => ['label' => 'Payment Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'accounts_head']],
         'report.companies' => ['label' => 'Company Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.references' => ['label' => 'Reference Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.agents' => ['label' => 'Recruitment Agent Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.all_passports' => ['label' => 'All Passports', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.returned_passports' => ['label' => 'Returned Passports', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
-        'report.payment' => ['label' => 'Payment Report', 'group' => 'Reports', 'roles' => ['super_admin', 'accounts_head']],
         'agents.approvals' => ['label' => 'Recruitment Agent Approvals', 'group' => 'Recruitment agents', 'roles' => ['operation_head']],
         'agents.changes' => ['label' => 'Recruitment Agent Changes', 'group' => 'Recruitment agents', 'roles' => ['accounts_head']],
         'agents.list' => ['label' => 'Recruitment Agents', 'group' => 'Manage', 'roles' => ['operation_head']],
@@ -43,42 +44,55 @@ class Permissions
         // Actions. Passport work is on the passport team's pages: the operations head and data
         // entry only. Fixed rules stay outside: nobody decides their own entry or request, data
         // entry edits their own passports until the medical slip, nothing is ever deleted.
-        'passport.edit_any' => ['label' => 'Edit any passport, at any stage', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'passport.return' => ['label' => 'Return passports to their owners', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'passport.undo_return' => ['label' => 'Undo a return', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'medical.retest' => ['label' => 'Medical re-test, and edit anyone\'s medical', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'medical.cancel_result' => ['label' => 'Cancel a medical result', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'steps.undo' => ['label' => 'Undo a step (Online mark, slip, BMET, flight, Calling, Visa)', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'steps.edit_any' => ['label' => 'Edit anyone\'s step record', 'group' => 'Passport actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'agents.assign' => ['label' => 'Assign recruitment agents', 'group' => 'Agent actions', 'roles' => ['data_entry'], 'available' => self::PASSPORT_TEAM],
-        'agents.request_undo' => ['label' => 'Ask to undo an approved agent', 'group' => 'Agent actions', 'roles' => ['data_entry'], 'available' => self::PASSPORT_TEAM],
-        'agents.undo_approval' => ['label' => 'Undo an agent approval (passport page)', 'group' => 'Agent actions', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'accounts.approve' => ['label' => 'Approve accounts entries', 'group' => 'Accounts actions', 'roles' => ['super_admin', 'admin', 'accounts_head'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
-        'reports.export' => ['label' => 'Download CSV exports', 'group' => 'Export', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
+        'passport.edit_any' => ['label' => 'Edit any passport, at any stage', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'passport.return' => ['label' => 'Return passports to their owners', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'passport.undo_return' => ['label' => 'Undo a return', 'group' => 'Reports', 'parent' => 'report.returned_passports', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'medical.retest' => ['label' => 'Medical re-test, and edit anyone\'s medical', 'group' => 'Passport flow', 'parent' => 'flow.medical', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'medical.cancel_result' => ['label' => 'Cancel a medical result', 'group' => 'Passport flow', 'parent' => 'flow.medical', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'steps.undo' => ['label' => 'Undo a step (Online mark, slip, BMET, flight, Calling, Visa)', 'group' => 'Passport flow', 'parent' => 'flow.steps', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'steps.edit_any' => ['label' => 'Edit anyone\'s step record', 'group' => 'Passport flow', 'parent' => 'flow.steps', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'agents.assign' => ['label' => 'Assign recruitment agents', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['data_entry'], 'available' => self::PASSPORT_TEAM],
+        'agents.request_undo' => ['label' => 'Ask to undo an approved agent', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['data_entry'], 'available' => self::PASSPORT_TEAM],
+        'agents.undo_approval' => ['label' => 'Undo an agent approval (passport page)', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
+        'accounts.approve' => ['label' => 'Approve accounts entries', 'group' => 'Accounts', 'parent' => 'accounts.approvals', 'roles' => ['super_admin', 'admin', 'accounts_head'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
+        'reports.export' => ['label' => 'Download CSV exports (every report and list)', 'group' => 'Reports', 'parent' => null, 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
 
         // The passport flow pages (one entry per step page is added from the workflow) and
         // their buttons: the passport team.
         'flow.add_passport' => ['label' => 'Add Passport', 'group' => 'Passport flow', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
         'flow.entry_list' => ['label' => 'Passport Entry List', 'group' => 'Passport flow', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
         'flow.medical' => ['label' => 'Medical', 'group' => 'Passport flow', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
-        'medical.slip' => ['label' => 'Add or edit the medical slip', 'group' => 'Passport actions', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
-        'medical.result' => ['label' => 'Medical date and Fit / Unfit result', 'group' => 'Passport actions', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
-        'steps.mark_online' => ['label' => 'Mark Online', 'group' => 'Passport actions', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
-        'steps.record' => ['label' => 'Record step actions (Calling, Visa, BMET, Flight)', 'group' => 'Passport actions', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
+        'medical.slip' => ['label' => 'Add or edit the medical slip', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
+        'medical.result' => ['label' => 'Medical date and Fit / Unfit result', 'group' => 'Passport flow', 'parent' => 'flow.medical', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
+        'steps.mark_online' => ['label' => 'Mark Online', 'group' => 'Passport flow', 'parent' => 'flow.medical', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
+        'steps.record' => ['label' => 'Record step actions', 'group' => 'Passport flow', 'parent' => 'flow.steps', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
 
         // The accounts pages and their buttons: the accounts team (Approvals also the approvers).
         'accounts.parties' => ['label' => 'Party / Owner (and ledgers)', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
         'accounts.party_rates' => ['label' => 'Party Rates', 'group' => 'Accounts', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
         'accounts.cash' => ['label' => 'Cash Management (and Expenses)', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
         'accounts.owner_loans' => ['label' => 'Owner loans', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
-        'accounts.agent_payments' => ['label' => 'Recruitment Agent Payments', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
+        // Agent Payments (read-only ledgers): also the super admin and admin.
+        'accounts.agent_payments' => ['label' => 'Agent Payments', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
         'accounts.approvals' => ['label' => 'Approvals / My entries', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
-        'accounts.prepare' => ['label' => 'Prepare entries (receive, payment, transfer, party lines, loan bills)', 'group' => 'Accounts actions', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
-        'accounts.set_prices' => ['label' => 'Set passport prices (rates, special prices)', 'group' => 'Accounts actions', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
+        'accounts.prepare' => ['label' => 'Prepare entries (receive, payment, transfer, party lines, loan bills)', 'group' => 'Accounts', 'parent' => 'accounts.cash', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
+        'accounts.set_prices' => ['label' => 'Set passport prices (rates, special prices)', 'group' => 'Accounts', 'parent' => 'accounts.party_rates', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
     ];
 
     /** The accounts team: the only roles that reach the accounts pages. */
     private const ACCOUNTS_TEAM = ['accounts_head', 'accounts'];
+
+    /** The actions under their page, in working order. */
+    private const ACTION_ORDER = [
+        'passport.undo_return', 'reports.export',
+        'medical.slip', 'agents.assign', 'agents.request_undo', 'agents.undo_approval', 'passport.return', 'passport.edit_any',
+        'medical.result', 'steps.mark_online', 'medical.retest', 'medical.cancel_result',
+        'steps.record', 'steps.edit_any', 'steps.undo',
+        'accounts.set_prices', 'accounts.prepare', 'accounts.approve',
+    ];
+
+    /** The groups of the Permissions page, in order. */
+    private const GROUPS = ['Reports', 'Passport flow', 'Recruitment agents', 'Manage', 'Accounts'];
 
     /** The passport team: the only roles that reach the passport pages and their actions. */
     private const PASSPORT_TEAM = ['operation_head', 'data_entry'];
@@ -87,10 +101,12 @@ class Permissions
     public const ROLES = ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry'];
 
     /**
-     * Every page and action: PAGES plus one entry per step page (flow.step.<key>) from the
-     * workflow, placed after Medical.
+     * Every page and action, in the order of the Permissions page: by group (Reports, Passport
+     * flow, Recruitment agents, Manage, Accounts), each page followed by its own actions; the
+     * step pages (flow.step.<key>, from the workflow) after Medical, then the actions of every
+     * step page; a group's own actions (no page) last. Each entry has "kind" (page or action).
      *
-     * @return array<string, array{label: string, group: string, roles: list<string>, available?: list<string>}>
+     * @return array<string, array{label: string, group: string, roles: list<string>, kind: string, parent?: string|null, available?: list<string>}>
      */
     public static function all(): array
     {
@@ -99,14 +115,39 @@ class Permissions
             return $request->attributes->get('permissions.all');
         }
 
+        $pages = [];
+        $actions = [];
+        foreach (self::PAGES as $key => $entry) {
+            if (array_key_exists('parent', $entry)) {
+                $actions[$entry['parent'] ?? '_group:'.$entry['group']][$key] = [...$entry, 'kind' => 'action'];
+            } else {
+                $pages[$key] = [...$entry, 'kind' => 'page'];
+            }
+        }
+        // Under each page, the actions in working order.
+        foreach ($actions as $parent => $list) {
+            uksort($list, fn (string $a, string $b) => array_search($a, self::ACTION_ORDER, true) <=> array_search($b, self::ACTION_ORDER, true));
+            $actions[$parent] = $list;
+        }
+        $steps = [];
+        foreach (app(Workflow::class)->recordStepLabels() as $step => $label) {
+            $steps["flow.step.{$step}"] = ['label' => $label, 'group' => 'Passport flow', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM, 'kind' => 'page'];
+        }
+
         $all = [];
-        foreach (self::PAGES as $key => $page) {
-            $all[$key] = $page;
-            if ($key === 'flow.medical') {
-                foreach (app(Workflow::class)->recordStepLabels() as $step => $label) {
-                    $all["flow.step.{$step}"] = ['label' => $label, 'group' => 'Passport flow', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM];
+        foreach (self::GROUPS as $group) {
+            foreach ($pages as $key => $page) {
+                if ($page['group'] !== $group) {
+                    continue;
+                }
+                $all[$key] = $page;
+                $all += $actions[$key] ?? [];
+                if ($key === 'flow.medical') {
+                    $all += $steps;
+                    $all += $actions['flow.steps'] ?? [];
                 }
             }
+            $all += $actions['_group:'.$group] ?? [];
         }
         $request?->attributes->set('permissions.all', $all);
 
@@ -199,7 +240,7 @@ class Permissions
                 $allowed = self::allows(UserRole::from($role), $key);
                 $roles[$role] = ['allowed' => $allowed, 'default' => $default, 'available' => self::available($role, $key)];
             }
-            $rows[] = ['key' => $key, 'label' => $page['label'], 'group' => $page['group'], 'roles' => $roles];
+            $rows[] = ['key' => $key, 'label' => $page['label'], 'group' => $page['group'], 'kind' => $page['kind'], 'parent' => $page['parent'] ?? null, 'roles' => $roles];
         }
 
         return $rows;
