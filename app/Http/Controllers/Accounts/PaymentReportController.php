@@ -388,7 +388,7 @@ class PaymentReportController extends Controller
             // Per line: how many passports, their prices' sum and how many have none.
             ->joinSub(PassportPricing::lineStats(), 'lc', 'lc.cash_receipt_line_id', '=', 'l.id')
             ->whereIn('crp.passport_entry_id', $ids)
-            ->select('crp.passport_entry_id', 'r.id', 'r.receipt_no', 'r.date', 'r.status', 'l.amount', 'l.is_full_payment', 'lc.n', 'lc.price_sum', 'lc.unpriced', 'pe.price')
+            ->select('crp.passport_entry_id', 'crp.amount as share', 'r.id', 'r.receipt_no', 'r.date', 'r.status', 'l.amount', 'l.is_full_payment', 'lc.n')
             ->orderBy('r.date')
             ->orderBy('r.id')
             ->get()
@@ -402,15 +402,16 @@ class PaymentReportController extends Controller
                 // The company line's amount and how many passports share it.
                 'line_amount' => (float) $r->amount,
                 'line_passports' => (int) $r->n,
-                // Split by price when every passport on the line has one, else evenly.
-                'split_by_price' => (int) $r->unpriced === 0 && (float) $r->price_sum > 0,
-                'share' => (int) $r->unpriced === 0 && (float) $r->price_sum > 0
-                    ? round((float) $r->amount * (float) $r->price / (float) $r->price_sum, 2)
-                    : round((float) $r->amount / max(1, (int) $r->n), 2),
+                // This passport's share of the line: equal, none over its due when saved.
+                'share' => round((float) $r->share, 2),
             ]));
     }
 
-    /** The payment status of passport_entries.id in SQL (as PartyPassportsController). */
+    /**
+     * The payment status of passport_entries.id in SQL (as PartyPassportsController): paid when
+     * an approved receipt paid it off, or its approved receipts cover the price; pending while
+     * the receipt doing so waits for approval.
+     */
     private static function statusSql(): string
     {
         $has = fn (string $extra) => 'exists (select 1 from cash_receipt_passports crp'
@@ -419,10 +420,18 @@ class PaymentReportController extends Controller
             ." where crp.passport_entry_id = passport_entries.id{$extra})";
         $approved = ApprovalStatus::Approved->value;
 
+        // Settled: what its receipts paid covers the price (user, 2026-12-05), with or without
+        // a receipt marked full payment.
+        $settled = '(passport_entries.price is not null and '.$has('').' and passport_entries.price - (select coalesce(sum(crp.amount), 0)'
+            .' from cash_receipt_passports crp where crp.passport_entry_id = passport_entries.id) <= 0.004)';
+        $waiting = $has(" and r.status != '{$approved}'");
+
         return '(case'
             ." when passport_entries.current_return_id is not null then '".self::RETURNED."'"
             .' when '.$has(" and l.is_full_payment = 1 and r.status = '{$approved}'")." then 'paid'"
+            ." when {$settled} and not {$waiting} then 'paid'"
             .' when '.$has(' and l.is_full_payment = 1')." then 'pending'"
+            ." when {$settled} then 'pending'"
             .' when '.$has('')." then 'part_paid'"
             ." else 'unpaid' end)";
     }

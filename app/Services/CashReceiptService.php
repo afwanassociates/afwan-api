@@ -12,6 +12,7 @@ use App\Models\CashReceipt;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\PassportPricing;
 use App\Support\YearlyNumber;
 use Illuminate\Validation\ValidationException;
 
@@ -155,6 +156,8 @@ class CashReceiptService
         $ids = array_merge(...array_map(fn (array $company) => array_map('intval', $company['passport_ids']), $companies));
         PassportEntry::withTrashed()->whereIn('id', $ids)->lockForUpdate()->pluck('id');
         $paidOff = StoreCashReceiptRequest::paidOffElsewhere($ids, $receipt->id);
+        // What each passport still owes, before this receipt: its share is capped at it.
+        $dues = PassportPricing::dues($ids, $receipt->id);
 
         foreach ($companies as $index => $company) {
             $passportIds = array_map('intval', $company['passport_ids']);
@@ -170,7 +173,12 @@ class CashReceiptService
                 'amount' => $company['amount'],
                 'is_full_payment' => (bool) $company['is_full_payment'],
             ]);
-            $line->passports()->attach($passportIds, ['cash_receipt_id' => $receipt->id]);
+            // The line's amount, equally over its passports (none over its due).
+            $shares = PassportPricing::split((float) $company['amount'], array_intersect_key($dues, array_flip($passportIds)));
+            $line->passports()->attach(array_combine($passportIds, array_map(
+                fn (int $id) => ['cash_receipt_id' => $receipt->id, 'amount' => $shares[$id] ?? 0],
+                $passportIds,
+            )));
         }
     }
 

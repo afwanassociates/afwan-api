@@ -52,7 +52,7 @@ class CashReceiptLine extends Model
     public function passports(): BelongsToMany
     {
         return $this->belongsToMany(PassportEntry::class, 'cash_receipt_passports')
-            ->withPivot('cash_receipt_id')
+            ->withPivot('cash_receipt_id', 'amount')
             ->withTimestamps()
             ->withTrashed()
             ->orderBy('entry_no');

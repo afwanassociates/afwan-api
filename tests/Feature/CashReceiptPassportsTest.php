@@ -6,6 +6,7 @@ use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\User;
 use App\Services\PassportReturnService;
+use App\Support\PassportPricing;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
@@ -119,9 +120,13 @@ describe('cash receipts paying for passports', function () {
             ->assertJsonPath('data.0.passports.0.status', 'part_paid')
             ->assertJsonPath('data.0.passports.0.can_tick', true);
 
+        // A new receipt must include both part-paid passports until they are paid off.
+        $part([$this->noor[0]], false)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies' => "Part-paid passports are included on every receipt until they are paid off: tick #{$this->noor[1]->entry_no}."]);
         // A second part, then the rest as a full payment.
-        $part([$this->noor[0]], false)->assertCreated();
-        $last = $part([$this->noor[0]], true)->assertCreated()->json('data.receipt_no');
+        $part([$this->noor[0], $this->noor[1]], false)->assertCreated();
+        $last = $part([$this->noor[0], $this->noor[1]], true)->assertCreated()->json('data.receipt_no');
         $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
             ->assertJsonPath('data.0.passports.0.status', 'pending')
             ->assertJsonCount(3, 'data.0.passports.0.receipts')
@@ -130,7 +135,7 @@ describe('cash receipts paying for passports', function () {
         approveAllAccountsEntries();
         $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
             ->assertJsonPath('data.0.passports.0.status', 'paid')
-            ->assertJsonPath('data.0.passports.1.status', 'part_paid');
+            ->assertJsonPath('data.0.passports.1.status', 'paid');
 
         // Paid off: no more receipts for it, part or full.
         $part([$this->noor[0]], false)
@@ -246,6 +251,109 @@ describe('cash receipts paying for passports', function () {
         $this->putJson("/api/accounts/cash-receipts/{$id}", passportReceipt($this->party, [
             ['company' => $this->alNoor, 'amount' => 6000, 'passports' => [$this->noor[0]], 'full' => false],
         ]))->assertOk();
+    });
+
+    it('splits a company amount equally over its ticked passports, none over its due', function () {
+        // #0 part paid 15,000 of 20,000 (due 5,000); then 20,000 for #0 and #1 together.
+        $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 15000, 'passports' => [$this->noor[0]], 'full' => false],
+        ]))->assertCreated();
+        $id = $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 20000, 'passports' => [$this->noor[0], $this->noor[1]], 'full' => false],
+        ]))->assertCreated()->json('data.id');
+
+        // Equal would be 10,000 each: #0 takes only its 5,000 due, #1 the other 15,000.
+        $shares = DB::table('cash_receipt_passports')->where('cash_receipt_id', $id)->pluck('amount', 'passport_entry_id');
+        expect((float) $shares[$this->noor[0]->id])->toBe(5000.0)
+            ->and((float) $shares[$this->noor[1]->id])->toBe(15000.0);
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
+            ->assertJsonPath('data.0.passports.0.due', 0)
+            ->assertJsonPath('data.0.passports.1.due', 5000);
+    });
+
+    it('marks a passport paid once part payments cover its price, pending until approved', function () {
+        // 20,000 price, paid in two parts with no receipt marked full.
+        foreach ([12000, 8000] as $amount) {
+            $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+                ['company' => $this->alNoor, 'amount' => $amount, 'passports' => [$this->noor[0]], 'full' => false],
+            ]))->assertCreated();
+        }
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
+            ->assertJsonPath('data.0.passports.0.status', 'pending')
+            ->assertJsonPath('data.0.passports.0.due', 0)
+            ->assertJsonPath('data.0.passports.0.can_tick', false);
+        // Settled: no more money for it, and new receipts do not ask for it.
+        $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 1000, 'passports' => [$this->noor[0]], 'full' => true],
+        ]))->assertJsonValidationErrors(['companies.0.passport_ids' => "Passport #{$this->noor[0]->entry_no} is already fully paid."]);
+        $this->postJson('/api/accounts/cash-receipts', plainPartyReceipt($this->party, ['amount' => 1000]))->assertCreated();
+
+        approveAllAccountsEntries();
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
+            ->assertJsonPath('data.0.passports.0.status', 'paid');
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        $this->getJson("/api/payment-report?reference_id={$this->party->id}")
+            ->assertJsonPath('summary.paid', 1)
+            ->assertJsonPath('summary.part_paid', 0);
+    });
+
+    it('refuses a part payment over what the ticked passports owe', function () {
+        $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 45000, 'passports' => [$this->noor[0], $this->noor[1]], 'full' => false],
+        ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies.0.amount' => 'More than the ticked passports owe (৳ 40,000.00). Save the rest without passports.']);
+    });
+
+    it('includes part-paid passports on every new receipt until they are paid off', function () {
+        $id = $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 5000, 'passports' => [$this->noor[0]], 'full' => false],
+        ]))->assertCreated()->json('data.id');
+
+        // On a new receipt it comes ticked and locked; editing its own receipt leaves it free.
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
+            ->assertJsonPath('data.0.passports.0.must_include', true)
+            ->assertJsonPath('data.0.passports.1.must_include', false);
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY&receipt_id={$id}")
+            ->assertJsonPath('data.0.passports.0.must_include', false);
+
+        // Not even general money or another company leaves it out.
+        $this->postJson('/api/accounts/cash-receipts', plainPartyReceipt($this->party, ['amount' => 1000]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies' => "tick #{$this->noor[0]->entry_no}."]);
+        $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->gulf, 'amount' => 20000, 'passports' => [$this->star[0]]],
+        ]))->assertUnprocessable();
+        $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 15000, 'passports' => [$this->noor[0]], 'full' => true],
+            ['company' => $this->gulf, 'amount' => 20000, 'passports' => [$this->star[0]]],
+        ]))->assertCreated();
+
+        // Paid off now: free again.
+        $this->postJson('/api/accounts/cash-receipts', plainPartyReceipt($this->party, ['amount' => 1000]))->assertCreated();
+    });
+
+    it('splits in cents, the rounding to the passports with most left, and no limit without a price', function () {
+        expect(PassportPricing::split(1000, [1 => null, 2 => null, 3 => null]))->toBe([1 => 333.33, 2 => 333.33, 3 => 333.34])
+            ->and(PassportPricing::split(600000, [108 => 100000.0, 330 => 650000.0]))->toBe([108 => 100000.0, 330 => 500000.0])
+            ->and(PassportPricing::split(30, [1 => 5.0, 2 => 5.0, 3 => null]))->toBe([1 => 5.0, 2 => 5.0, 3 => 20.0]);
+    });
+
+    it('fills the shares of receipts restored from an older backup as they showed then', function () {
+        $prices = [$this->noor[0]->id => 30000, $this->noor[1]->id => 10000];
+        foreach ($prices as $pid => $price) {
+            DB::table('passport_entries')->where('id', $pid)->update(['price' => $price]);
+        }
+        $id = $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 20000, 'passports' => [$this->noor[0], $this->noor[1]], 'full' => false],
+        ]))->assertCreated()->json('data.id');
+        DB::table('cash_receipt_passports')->where('cash_receipt_id', $id)->update(['amount' => null]);
+
+        expect(PassportPricing::fillMissingShares())->toBe(1);
+        // By price, as before shares were kept: 30:10.
+        $shares = DB::table('cash_receipt_passports')->where('cash_receipt_id', $id)->pluck('amount', 'passport_entry_id');
+        expect((float) $shares[$this->noor[0]->id])->toBe(15000.0)
+            ->and((float) $shares[$this->noor[1]->id])->toBe(5000.0);
     });
 
     it('keeps the passports to the accounts team', function () {

@@ -8,6 +8,7 @@ use App\Models\PassportEntry;
 use App\Models\User;
 use App\Support\LocalDate;
 use App\Support\PassportLedger;
+use App\Support\PassportPricing;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -374,6 +375,10 @@ class DataReset
             }
             if (isset($data['cash_settings'])) {
                 DB::table('cash_settings')->where('id', 1)->update($data['cash_settings']);
+            }
+            // A backup from before receipt shares were kept: their shares as they showed then.
+            if (in_array('cash_receipt_passports', $tables, true)) {
+                PassportPricing::fillMissingShares();
             }
             // A priced passport the backup has no price line for (priced after the backup): its line.
             if (in_array('party_transactions', $tables, true)) {

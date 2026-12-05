@@ -90,7 +90,7 @@ describe('passport prices and dues', function () {
         $this->putJson("/api/payment-report/passports/{$salam->id}/price", ['price' => 35000]);
         ($this->passport)($this->malek, ['current_return_id' => null]);
 
-        // 60,000 marked full for Rahim and Salam (80,000 due): split 45:35.
+        // 60,000 marked full for Rahim and Salam (80,000 due): split equally, 30,000 each.
         Sanctum::actingAs(User::factory()->accounts()->create());
         $this->postJson('/api/accounts/cash-receipts', paymentReportReceipt($this->malek, $this->glove, 60000, [$rahim, $salam]))->assertCreated();
         approveAllAccountsEntries();
@@ -108,12 +108,12 @@ describe('passport prices and dues', function () {
             ->assertJsonPath('data.0.companies.0.price_total', 125000)
             ->assertJsonPath('data.0.companies.0.due', 65000)
             ->assertJsonPath('data.0.companies.0.passports.0.price', 45000)
-            ->assertJsonPath('data.0.companies.0.passports.0.paid_amount', 33750)
-            ->assertJsonPath('data.0.companies.0.passports.0.due', 11250)
+            ->assertJsonPath('data.0.companies.0.passports.0.paid_amount', 30000)
+            ->assertJsonPath('data.0.companies.0.passports.0.due', 15000)
             ->assertJsonPath('data.0.companies.0.passports.0.short', true)
-            ->assertJsonPath('data.0.companies.0.passports.0.receipts.0.split_by_price', true)
+            ->assertJsonPath('data.0.companies.0.passports.0.receipts.0.share', 30000)
             ->assertJsonPath('data.0.companies.0.passports.1.price_source', 'special')
-            ->assertJsonPath('data.0.companies.0.passports.1.paid_amount', 26250)
+            ->assertJsonPath('data.0.companies.0.passports.1.paid_amount', 30000)
             ->assertJsonPath('data.0.companies.0.passports.2.status', 'unpaid')
             ->assertJsonPath('data.0.companies.0.passports.2.due', 45000)
             ->assertJsonPath('data.0.companies.0.passports.2.short', false);

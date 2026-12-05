@@ -10,6 +10,7 @@ use App\Http\Requests\Accounts\Concerns\ValidatesMobileBanking;
 use App\Models\CashReceipt;
 use App\Models\PassportEntry;
 use App\Support\Normalize;
+use App\Support\PassportPricing;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -154,6 +155,20 @@ class StoreCashReceiptRequest extends FormRequest
     public function after(): array
     {
         return [function (Validator $validator) {
+            // A new receipt includes every part-paid passport of the party (this country) until
+            // it is paid off (user, 2026-12-05).
+            if ($validator->errors()->isNotEmpty() || ! $this->takesPassports() || $this->receipt() !== null) {
+                return;
+            }
+            $companies = is_array($this->input('companies')) ? $this->input('companies') : [];
+            $ids = array_map('intval', array_merge([], ...array_map(fn ($line) => (array) ($line['passport_ids'] ?? []), $companies)));
+            $missing = PassportPricing::openPartPaid((int) $this->input('party_id'), (string) $this->input('country_code'))
+                ->reject(fn (PassportEntry $p) => in_array($p->id, $ids, true));
+            if ($missing->isNotEmpty()) {
+                $validator->errors()->add('companies', 'Part-paid passports are included on every receipt until they are paid off: tick #'
+                    .$missing->sortBy('entry_no')->pluck('entry_no')->implode(', #').'.');
+            }
+        }, function (Validator $validator) {
             $companies = $this->input('companies');
             if ($validator->errors()->isNotEmpty() || ! $this->takesPassports() || ! is_array($companies) || $companies === []) {
                 return;
@@ -172,6 +187,7 @@ class StoreCashReceiptRequest extends FormRequest
                 ->get(['id', 'entry_no', 'reference_id', 'company_id', 'deleted_at', 'price', 'current_return_id'])
                 ->keyBy('id');
             $paidElsewhere = self::paidOffElsewhere($ids, $receiptId);
+            $dues = PassportPricing::dues($ids, $receiptId);
             $onThisReceipt = $receiptId
                 ? DB::table('cash_receipt_passports')->where('cash_receipt_id', $receiptId)->pluck('passport_entry_id')->flip()
                 : collect();
@@ -190,6 +206,8 @@ class StoreCashReceiptRequest extends FormRequest
                         // ticked (the party's credit). One already on this receipt may stay.
                         $passport->current_return_id !== null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} was returned, so it has nothing to pay. Save money for it with no passports ticked: it stays as the party's credit.",
                         $paidElsewhere->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid on {$paidElsewhere->get($passport->id)}.",
+                        // Paid off in parts: other receipts already cover its price.
+                        ($dues[$passport->id] ?? null) !== null && $dues[$passport->id] <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid.",
                         // Money is received only against a price: the company's standard rate or the party's rate.
                         $passport->price === null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has no price. The Accounts & Finance Head sets the company's standard rate or this party's rate first.",
                         default => null,
@@ -198,7 +216,16 @@ class StoreCashReceiptRequest extends FormRequest
                         $validator->errors()->add("companies.{$index}.passport_ids", $message);
                     }
                 }
+
+                // A part payment shares out over the ticked passports' dues (equally, none over
+                // its due): more than they owe has nowhere to go.
+                $lineDues = array_intersect_key($dues, array_flip(array_map('intval', $line['passport_ids'])));
+                if (! $line['is_full_payment'] && ! in_array(null, $lineDues, true)
+                    && (float) $line['amount'] - array_sum($lineDues) > 0.004) {
+                    $validator->errors()->add("companies.{$index}.amount", 'More than the ticked passports owe (৳ '.number_format(array_sum($lineDues), 2).'). Save the rest without passports.');
+                }
             }
+
         }];
     }
 
