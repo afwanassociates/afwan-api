@@ -26,6 +26,9 @@ use Illuminate\Validation\Rule;
  * keeps the passports going to that country (their company's country).
  * Each passport has its price, what other receipts paid toward it and its
  * due; one without a price cannot be ticked (the receipt validation refuses it).
+ * A returned passport costs nothing (money paid for it is the party's credit): it is listed
+ * for information (is_returned), left out of the counts and cannot be ticked, unless it is
+ * already on the receipt being edited.
  */
 class PartyPassportsController extends Controller
 {
@@ -93,6 +96,7 @@ class PartyPassportsController extends Controller
                     'stage' => $passport->current_return_id !== null ? 'Returned'
                         : ($passport->current_stage ? $workflow->label($passport->current_stage) : null),
                     'is_deleted' => $passport->trashed(),
+                    'is_returned' => $passport->current_return_id !== null,
                     'status' => $status,
                     // Every receipt that paid toward it, oldest first.
                     'receipts' => $receipts->map(fn (object $r) => [
@@ -109,8 +113,9 @@ class PartyPassportsController extends Controller
                     // Paid toward it on other receipts (approved or waiting), and what is left.
                     'paid' => $paidSoFar,
                     'due' => $price === null ? null : round($price - $paidSoFar, 2),
-                    // Not paid off by another receipt, not deleted and with a price (unless already on this one).
-                    'can_tick' => ! $paidOffElsewhere && ($onThisReceipt || (! $passport->trashed() && $price !== null)),
+                    // Not paid off by another receipt, not deleted, not returned and with a price
+                    // (unless already on this one).
+                    'can_tick' => ! $paidOffElsewhere && ($onThisReceipt || (! $passport->trashed() && $passport->current_return_id === null && $price !== null)),
                 ];
             })->values();
 
@@ -137,6 +142,9 @@ class PartyPassportsController extends Controller
      */
     private static function counts(Collection $passports): array
     {
+        // Returned passports cost nothing: not counted.
+        $passports = $passports->reject(fn (array $p) => $p['is_returned']);
+
         return [
             'total' => $passports->count(),
             'paid' => $passports->where('status', 'paid')->count(),

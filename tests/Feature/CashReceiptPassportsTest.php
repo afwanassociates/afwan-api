@@ -5,6 +5,7 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Services\PassportReturnService;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
@@ -211,6 +212,40 @@ describe('cash receipts paying for passports', function () {
         $this->deleteJson("/api/accounts/cash-receipts/{$id}")->assertNoContent();
         expect(DB::table('cash_receipt_passports')->count())->toBe(0)
             ->and(DB::table('cash_receipt_lines')->count())->toBe(0);
+    });
+
+    it('lists returned passports for information only: not counted, not tickable, refused on a new receipt', function () {
+        // A part payment for the first passport, then the first two go back to their owners.
+        $id = $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 5000, 'passports' => [$this->noor[0]], 'full' => false],
+        ]))->assertCreated()->json('data.id');
+        $returns = app(PassportReturnService::class);
+        $head = User::factory()->operationHead()->create();
+        foreach ([$this->noor[0], $this->noor[1]] as $p) {
+            $returns->returnPassport($p->fresh(), ['return_date' => '2026-11-11', 'receiver_name' => 'Owner', 'receiver_phone' => '01700000000'], $head);
+        }
+
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
+            ->assertJsonPath('data.0.passports.1.is_returned', true)
+            ->assertJsonPath('data.0.passports.1.stage', 'Returned')
+            ->assertJsonPath('data.0.passports.1.can_tick', false)
+            ->assertJsonPath('data.0.passports.2.is_returned', false)
+            ->assertJsonPath('data.0.passports.2.can_tick', true)
+            ->assertJsonPath('data.0.counts', ['total' => 1, 'paid' => 0, 'pending' => 0, 'part_paid' => 0, 'unpaid' => 1]);
+
+        $this->postJson('/api/accounts/cash-receipts', passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 20000, 'passports' => [$this->noor[1]]],
+        ]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies.0.passport_ids' => "Passport #{$this->noor[1]->entry_no} was returned"]);
+
+        // The receipt that already pays a returned passport keeps it when edited.
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY&receipt_id={$id}")
+            ->assertJsonPath('data.0.passports.0.on_this_receipt', true)
+            ->assertJsonPath('data.0.passports.0.can_tick', true);
+        $this->putJson("/api/accounts/cash-receipts/{$id}", passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 6000, 'passports' => [$this->noor[0]], 'full' => false],
+        ]))->assertOk();
     });
 
     it('keeps the passports to the accounts team', function () {

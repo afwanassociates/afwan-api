@@ -169,7 +169,7 @@ class StoreCashReceiptRequest extends FormRequest
             $passports = PassportEntry::withTrashed()
                 ->whereIn('id', $ids)
                 ->with(['company' => fn ($q) => $q->withTrashed()->select('id', 'country_code')])
-                ->get(['id', 'entry_no', 'reference_id', 'company_id', 'deleted_at', 'price'])
+                ->get(['id', 'entry_no', 'reference_id', 'company_id', 'deleted_at', 'price', 'current_return_id'])
                 ->keyBy('id');
             $paidElsewhere = self::paidOffElsewhere($ids, $receiptId);
             $onThisReceipt = $receiptId
@@ -186,6 +186,9 @@ class StoreCashReceiptRequest extends FormRequest
                         $passport->company_id !== (int) $line['company_id'] => "Passport #{$passport->entry_no} is not for this company.",
                         // The destination is the company's country (the passport's own is the holder's nationality).
                         $passport->company?->country_code !== $this->input('country_code') => "Passport #{$passport->entry_no} is for another country.",
+                        // A returned passport costs nothing: money for it is saved with no passports
+                        // ticked (the party's credit). One already on this receipt may stay.
+                        $passport->current_return_id !== null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} was returned, so it has nothing to pay. Save money for it with no passports ticked: it stays as the party's credit.",
                         $paidElsewhere->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid on {$paidElsewhere->get($passport->id)}.",
                         // Money is received only against a price: the company's standard rate or the party's rate.
                         $passport->price === null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has no price. The Accounts & Finance Head sets the company's standard rate or this party's rate first.",
