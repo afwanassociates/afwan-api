@@ -27,6 +27,8 @@ use Illuminate\Validation\Rule;
  * - each company of that reference with the amount the reference paid for it
  *   (the receipts' company lines: received = approved, waiting = pending or
  *   returned) and its passport counts;
+ * - each reference's receipts, one amount each (the page shows money per party
+ *   and company only, not per passport: user, 2026-12-06);
  * - each passport with its status, price, due and the receipts behind it. A
  *   company line pays one amount for several passports, so a passport's amount
  *   is its share of that line, split by the passports' prices (evenly while one
@@ -94,10 +96,11 @@ class PaymentReportController extends Controller
         $lines = $this->lineAmounts(fn (QueryBuilder $q) => $q->whereIn('r.party_id', $referenceIds)
             ->when($filters['company_id'] ?? null, fn (QueryBuilder $q, int $id) => $q->where('l.company_id', $id)))
             ->groupBy(fn (object $row) => "{$row->party_id}-{$row->company_id}");
+        $partyReceipts = $this->partyReceipts($referenceIds, $filters['company_id'] ?? null);
         $referenceRates = PartyCompanyRate::query()->whereIn('party_id', $referenceIds)->get()
             ->keyBy(fn (PartyCompanyRate $r) => "{$r->party_id}-{$r->company_id}");
 
-        $data = $page->getCollection()->map(function (Party $reference) use ($passports, $receipts, $lines, $referenceRates, $wanted, $workflow) {
+        $data = $page->getCollection()->map(function (Party $reference) use ($passports, $receipts, $lines, $partyReceipts, $referenceRates, $wanted, $workflow) {
             $mine = $passports->where('reference_id', $reference->id);
             $mineRows = $mine->map(fn (PassportEntry $p) => $this->passportRow($p, $receipts, $workflow));
 
@@ -146,6 +149,8 @@ class PaymentReportController extends Controller
                 'due' => self::sumKnown($companies->pluck('due')),
                 'no_price' => (int) $companies->sum('no_price'),
                 'companies' => $companies,
+                // The party's receipts, newest first: one amount each (its company lines added up).
+                'receipts' => $partyReceipts->get($reference->id, collect())->values(),
             ];
         });
 
@@ -367,6 +372,40 @@ class PaymentReportController extends Controller
             'returned_paid' => $withMoney->count(),
             'returned_credit' => round((float) $withMoney->sum(fn (array $p) => $p['paid_amount'] + $p['pending_amount']), 2),
         ];
+    }
+
+    /**
+     * Each party's receipts, newest first, with the receipt's amount: its company lines added up
+     * (only the filtered company's line when filtered by company). The report shows money per
+     * party, not per passport (user, 2026-12-06).
+     *
+     * @param  list<int>  $partyIds
+     * @return Collection<int, Collection<int, array<string, mixed>>>
+     */
+    private function partyReceipts(array $partyIds, ?int $companyId): Collection
+    {
+        if ($partyIds === []) {
+            return collect();
+        }
+
+        return DB::table('cash_receipts as r')
+            ->join('cash_receipt_lines as l', 'l.cash_receipt_id', '=', 'r.id')
+            ->whereIn('r.party_id', $partyIds)
+            ->when($companyId, fn (QueryBuilder $q, int $id) => $q->where('l.company_id', $id))
+            ->groupBy('r.id', 'r.party_id', 'r.receipt_no', 'r.date', 'r.status')
+            ->orderByDesc('r.date')
+            ->orderByDesc('r.id')
+            ->selectRaw('r.id, r.party_id, r.receipt_no, r.date, r.status, sum(l.amount) as amount, max(l.is_full_payment) as is_full_payment')
+            ->get()
+            ->groupBy('party_id')
+            ->map(fn (Collection $rows) => $rows->map(fn (object $r) => [
+                'id' => (int) $r->id,
+                'receipt_no' => $r->receipt_no,
+                'date' => $r->date,
+                'status' => $r->status,
+                'is_full_payment' => (bool) $r->is_full_payment,
+                'amount' => round((float) $r->amount, 2),
+            ]));
     }
 
     /**

@@ -13,12 +13,12 @@ use Illuminate\Support\Facades\DB;
 /**
  * Passport prices for the payment report. A passport's price is locked when it
  * is entered, or when its reference or company changes: the reference's rate
- * for the company, else the company's standard rate, else none. The accounts
- * head may set a special price on one passport instead.
+ * for the company, else the company's standard rate, else none. Special
+ * prices on one passport were removed (user, 2026-12-05): no new ones are set;
+ * an old one keeps its price until a rate is saved with $updateExisting.
  *
  * Saving a rate fills the passports of that scope that have no price yet;
- * with $updateExisting, it also changes the ones priced from a rate before
- * (never a special price).
+ * with $updateExisting, it also changes the ones priced before.
  */
 class PassportPricing
 {
@@ -26,6 +26,7 @@ class PassportPricing
 
     public const REFERENCE = 'reference';
 
+    /** An old special price on one passport (no new ones are set). */
     public const SPECIAL = 'special';
 
     /**
@@ -91,16 +92,6 @@ class PassportPricing
             ->where('reference_id', $referenceId), $updateExisting);
     }
 
-    /** Set a special price on one passport; null goes back to the current rate. */
-    public static function setSpecial(PassportEntry $passport, ?float $price): void
-    {
-        [$passport->price, $passport->price_source] = $price === null
-            ? self::rateFor($passport->reference_id, $passport->company_id)
-            : [(string) $price, self::SPECIAL];
-        $passport->saveQuietly();
-        PassportLedger::sync($passport);
-    }
-
     /**
      * Re-price the passports of a scope from the current rates (special prices
      * stay): those without a price always, the others only with $updateExisting.
@@ -112,8 +103,7 @@ class PassportPricing
     {
         $result = ['filled' => 0, 'updated' => 0, 'kept' => 0];
 
-        $scope->where(fn (Builder $q) => $q->whereNull('price_source')->orWhere('price_source', '!=', self::SPECIAL))
-            ->get(['id', 'entry_no', 'passport_name', 'reference_id', 'company_id', 'price', 'price_source', 'current_return_id', 'deleted_at'])
+        $scope->get(['id', 'entry_no', 'passport_name', 'reference_id', 'company_id', 'price', 'price_source', 'current_return_id', 'deleted_at'])
             ->each(function (PassportEntry $passport) use ($updateExisting, &$result) {
                 [$price, $source] = self::rateFor($passport->reference_id, $passport->company_id);
                 $unpriced = $passport->price === null;

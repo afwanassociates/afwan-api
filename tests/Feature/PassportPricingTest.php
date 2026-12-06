@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\PassportLedger;
 use Laravel\Sanctum\Sanctum;
 
 describe('passport prices and dues', function () {
@@ -63,17 +64,18 @@ describe('passport prices and dues', function () {
             ->assertJsonPath('references.0.rate', 40000);
     });
 
-    it('keeps a special price on one passport until removed', function () {
+    it('has no special price on one passport any more; an old one goes with the next rate for existing passports', function () {
         $this->putJson("/api/payment-report/rates/companies/{$this->glove->id}", ['rate' => 45000]);
         $p = ($this->passport)($this->karim);
 
-        $this->putJson("/api/payment-report/passports/{$p->id}/price", ['price' => 28000])
-            ->assertOk()->assertJson(['price' => 28000, 'price_source' => 'special']);
-        $this->putJson("/api/payment-report/rates/companies/{$this->glove->id}", ['rate' => 60000, 'update_existing' => true]);
-        expect($p->fresh()->price)->toBe('28000.00');
+        $this->putJson("/api/payment-report/passports/{$p->id}/price", ['price' => 28000])->assertNotFound();
 
-        $this->putJson("/api/payment-report/passports/{$p->id}/price", ['price' => null])
-            ->assertJson(['price' => 60000, 'price_source' => 'company']);
+        // An old special price stays until a rate is saved for existing passports too.
+        $p->forceFill(['price' => 28000, 'price_source' => 'special'])->saveQuietly();
+        $this->putJson("/api/payment-report/rates/companies/{$this->glove->id}", ['rate' => 50000]);
+        expect($p->fresh()->price)->toBe('28000.00');
+        $this->putJson("/api/payment-report/rates/companies/{$this->glove->id}", ['rate' => 60000, 'update_existing' => true]);
+        expect($p->fresh()->only('price', 'price_source'))->toBe(['price' => '60000.00', 'price_source' => 'company']);
     });
 
     it('never sends the price to the passport team', function () {
@@ -87,7 +89,9 @@ describe('passport prices and dues', function () {
         $this->putJson("/api/payment-report/rates/companies/{$this->glove->id}", ['rate' => 45000]);
         $rahim = ($this->passport)($this->malek);
         $salam = ($this->passport)($this->malek);
-        $this->putJson("/api/payment-report/passports/{$salam->id}/price", ['price' => 35000]);
+        // An old special price (set before special prices were removed).
+        $salam->forceFill(['price' => 35000, 'price_source' => 'special'])->saveQuietly();
+        PassportLedger::sync($salam);
         ($this->passport)($this->malek, ['current_return_id' => null]);
 
         // 60,000 marked full for Rahim and Salam (80,000 due): split equally, 30,000 each.
@@ -138,7 +142,7 @@ describe('passport prices and dues', function () {
             ->assertJsonPath('data.0.companies.0.passports.0.due', null);
 
         // Once one has a price again, only its own share counts: 45,000 - 40,000 (split evenly).
-        $this->putJson("/api/payment-report/passports/{$a->id}/price", ['price' => 45000]);
+        $a->fresh()->forceFill(['price' => 45000, 'price_source' => 'company'])->saveQuietly();
         $this->getJson('/api/payment-report')
             ->assertJsonPath('summary.due', 5000)
             ->assertJsonPath('data.0.companies.0.due', 5000)

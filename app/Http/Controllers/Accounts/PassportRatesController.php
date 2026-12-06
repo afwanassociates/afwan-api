@@ -6,7 +6,6 @@ use App\Enums\PartyType;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\PartyCompanyRate;
-use App\Models\PassportEntry;
 use App\Support\PassportPricing;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +14,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * Passport prices for the payment report: companies' standard rates,
- * references' own rates for a company and special prices on one passport.
+ * references' own rates for a company (no special price on one passport: removed
+ * 2026-12-05).
  * The accounts head and the super admin read them; only the accounts head
  * changes them (routes/api.php).
  */
@@ -87,19 +87,5 @@ class PassportRatesController extends Controller
             $data['rate'] !== null ? (float) $data['rate'] : null,
             (bool) ($data['update_existing'] ?? false),
         )));
-    }
-
-    /** A special price on one passport; null goes back to the rate. */
-    public function passport(Request $request, PassportEntry $passport): JsonResponse
-    {
-        $data = $request->validate([
-            'price' => ['present', 'nullable', 'numeric', 'min:0', 'max:9999999999'],
-        ]);
-        PassportPricing::setSpecial($passport, $data['price'] !== null ? (float) $data['price'] : null);
-
-        return response()->json([
-            'price' => $passport->price !== null ? (float) $passport->price : null,
-            'price_source' => $passport->price_source,
-        ]);
     }
 }

@@ -346,12 +346,11 @@ Route::middleware('auth:sanctum')->group(function () {
     // The rates: the Payment Report and the Party Rates page.
     Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])
         ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.rates');
-    // Passport prices (company rates, reference rates, special prices): Settings → Permissions
+    // Passport prices (company rates, reference rates): Settings → Permissions
     // "Set passport prices" (the accounts head by default).
     Route::prefix('payment-report')->name('payment-report.')->middleware('permission:accounts.set_prices')->group(function () {
         Route::put('/rates/companies/{company}', [PassportRatesController::class, 'company'])->name('rates.company');
         Route::put('/rates/references', [PassportRatesController::class, 'reference'])->name('rates.reference');
-        Route::put('/passports/{passport}/price', [PassportRatesController::class, 'passport'])->name('passports.price');
     });
 
     Route::prefix('accounts-head')->name('accounts-head.')->middleware('role:accounts_head')->group(function () {

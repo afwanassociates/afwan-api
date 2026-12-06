@@ -44,16 +44,13 @@ describe('passport prices on the party ledger', function () {
             ->assertJsonPath('lines.0.reference', "Passport #{$a->entry_no}")
             ->assertJsonPath('lines.0.is_manual', false);
 
-        // Reference rate (existing passports too), a special price, then removing it.
+        // Reference rate (existing passports too).
         $this->putJson('/api/payment-report/rates/references', [
             'party_id' => $this->malek->id, 'company_id' => $this->glove->id, 'rate' => 40000, 'update_existing' => true,
         ])->assertOk();
-        expect(($this->line)($a)->amount)->toBe('40000.00');
-        $this->putJson("/api/payment-report/passports/{$b->id}/price", ['price' => 38000])->assertOk();
-        expect(($this->line)($b)->amount)->toBe('38000.00');
-        $this->getJson("/api/accounts/parties/{$this->malek->id}/ledger")->assertJsonPath('closing_balance', 78000);
-        $this->putJson("/api/payment-report/passports/{$b->id}/price", ['price' => null])->assertOk();
-        expect(($this->line)($b)->amount)->toBe('40000.00');
+        expect(($this->line)($a)->amount)->toBe('40000.00')
+            ->and(($this->line)($b)->amount)->toBe('40000.00');
+        $this->getJson("/api/accounts/parties/{$this->malek->id}/ledger")->assertJsonPath('closing_balance', 80000);
 
         // A new passport gets its line when entered.
         $c = ($this->passport)($this->malek);

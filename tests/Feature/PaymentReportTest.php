@@ -74,7 +74,14 @@ describe('payment report', function () {
             ->assertJsonPath('data.0.companies.0.passports.2.pending_amount', 5000)
             ->assertJsonPath('data.0.companies.1.company.name', 'Gulf Star')
             ->assertJsonPath('data.0.companies.1.paid_amount', 0)
-            ->assertJsonPath('data.0.companies.1.passports.0.status', 'unpaid');
+            ->assertJsonPath('data.0.companies.1.passports.0.status', 'unpaid')
+            // The party's receipts once, newest first, each with its whole amount.
+            ->assertJsonCount(2, 'data.0.receipts')
+            ->assertJsonPath('data.0.receipts.0.amount', 5000)
+            ->assertJsonPath('data.0.receipts.0.is_full_payment', false)
+            ->assertJsonPath('data.0.receipts.1.amount', 40000)
+            ->assertJsonPath('data.0.receipts.1.status', 'approved')
+            ->assertJsonPath('data.0.receipts.1.is_full_payment', true);
 
         // Unpaid: both references, only their unpaid passports; the summary keeps every status.
         $this->getJson('/api/payment-report?status=unpaid')

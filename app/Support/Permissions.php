@@ -76,7 +76,7 @@ class Permissions
         'accounts.agent_payments' => ['label' => 'Agent Payments', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
         'accounts.approvals' => ['label' => 'Approvals / My entries', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
         'accounts.prepare' => ['label' => 'Prepare entries (receive, payment, transfer, party lines, loan bills)', 'group' => 'Accounts', 'parent' => 'accounts.cash', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
-        'accounts.set_prices' => ['label' => 'Set passport prices (rates, special prices)', 'group' => 'Accounts', 'parent' => 'accounts.party_rates', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
+        'accounts.set_prices' => ['label' => 'Set passport prices (standard and party rates)', 'group' => 'Accounts', 'parent' => 'accounts.party_rates', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
     ];
 
     /** The accounts team: the only roles that reach the accounts pages. */
