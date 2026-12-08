@@ -6,6 +6,7 @@ use App\Enums\MobileBankingProvider;
 use App\Enums\PaymentMethod;
 use App\Enums\TransferDirection;
 use App\Models\Concerns\HasApproval;
+use App\Models\Concerns\HasEditRequests;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -18,7 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['date', 'direction', 'channel', 'amount', 'bank_name', 'bank_branch', 'mobile_provider', 'mobile_number', 'cheque_no', 'deposit_slip_no', 'reference_name', 'reference_mobile', 'reference_nid_passport', 'note'])]
 class CashTransfer extends Model
 {
-    use HasApproval;
+    use HasApproval, HasEditRequests;
 
     /**
      * @return array<string, string>

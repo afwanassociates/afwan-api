@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Accounts;
 
 use App\Enums\ApprovalStatus;
+use App\Enums\EditRequestStatus;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Models\EntryEditRequest;
 use App\Models\User;
 use App\Services\ApprovalService;
 use App\Support\ApprovalQueue;
@@ -57,6 +59,18 @@ class ApprovalController extends Controller
             'pending' => ApprovalQueue::count(ApprovalStatus::Pending, $this->onlyMine($request)),
             'returned_mine' => ApprovalQueue::count(ApprovalStatus::Rejected, $user),
             'is_approver' => Permissions::allows($user, 'accounts.approve'),
+            // Edit requests of approved cash entries: waiting for the super admin's yes, allowed
+            // and not edited yet, and edited drafts waiting for approval.
+            'edit_requested' => $requested = EntryEditRequest::query()->where('status', EditRequestStatus::Requested->value)->count(),
+            'edit_allowed' => $allowed = EntryEditRequest::query()->where('status', EditRequestStatus::Granted->value)->count(),
+            'edit_submitted' => $submitted = EntryEditRequest::query()->where('status', EditRequestStatus::Submitted->value)->count(),
+            // For the menu badge: what waits for this user (the super admin decides, the team edits).
+            'edit_todo' => match (true) {
+                $user->role === UserRole::SuperAdmin => $requested + $submitted,
+                $user->hasRole(...UserRole::accountsTeam()) => $allowed,
+                default => 0,
+            },
+            'is_super_admin' => $user->role === UserRole::SuperAdmin,
         ]]);
     }
 

@@ -40,16 +40,19 @@ class CashTransferService
     }
 
     /**
+     * Edit a pending or returned transfer; it becomes pending again.
+     * An approved edit (App\Services\EntryEdits) passes $status Approved: the entry keeps counting.
+     *
      * @param  array<string, mixed>  $data  validated StoreCashTransferRequest data
      */
-    public function update(CashTransfer $transfer, array $data, User $user): CashTransfer
+    public function update(CashTransfer $transfer, array $data, User $user, ApprovalStatus $status = ApprovalStatus::Pending): CashTransfer
     {
         $this->cashBook->assertOnOrAfterOpening($data['date']);
 
-        return $this->cashBook->guarded(function () use ($transfer, $data, $user) {
+        return $this->cashBook->guarded(function () use ($transfer, $data, $user, $status) {
             $transfer->fill(self::attributes($data));
             $transfer->updated_by = $user->id;
-            $transfer->status = ApprovalStatus::Pending;
+            $transfer->status = $status;
             $transfer->save();
 
             return $transfer;
@@ -72,7 +75,7 @@ class CashTransferService
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    private static function attributes(array $data): array
+    public static function attributes(array $data): array
     {
         if ($data['channel'] === PaymentMethod::MobileBanking->value) {
             return [...$data, ...array_fill_keys(['bank_name', 'bank_branch', 'cheque_no', ...self::DEPOSIT_FIELDS], null)];

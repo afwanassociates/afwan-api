@@ -63,6 +63,8 @@ class ResetBusinessData extends Command
         'cash_payments',
         'cash_transfers',
         'cash_settings',
+        // Edit requests of approved cash entries (the corrections' history).
+        'entry_edit_requests',
     ];
 
     /**

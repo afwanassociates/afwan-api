@@ -46,17 +46,18 @@ class CashPaymentService
 
     /**
      * Edit a pending or returned payment; it becomes pending again. Its number never changes.
+     * An approved edit (App\Services\EntryEdits) passes $status Approved: the entry keeps counting.
      *
      * @param  array<string, mixed>  $data  validated StoreCashPaymentRequest data
      */
-    public function update(CashPayment $payment, array $data, User $user): CashPayment
+    public function update(CashPayment $payment, array $data, User $user, ApprovalStatus $status = ApprovalStatus::Pending): CashPayment
     {
         $this->checkDate($data);
 
-        return $this->cashBook->guarded(function () use ($payment, $data, $user) {
+        return $this->cashBook->guarded(function () use ($payment, $data, $user, $status) {
             $payment->fill($this->attributes($data));
             $payment->updated_by = $user->id;
-            $payment->status = ApprovalStatus::Pending;
+            $payment->status = $status;
             $payment->save();
 
             $this->syncLedgerLine($payment, $user);
@@ -89,7 +90,7 @@ class CashPaymentService
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    private function attributes(array $data): array
+    public function attributes(array $data): array
     {
         $isBank = $data['payment_method'] === PaymentMethod::Bank->value;
         $isMobile = $data['payment_method'] === PaymentMethod::MobileBanking->value;

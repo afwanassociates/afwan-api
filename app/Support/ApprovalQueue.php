@@ -113,7 +113,7 @@ class ApprovalQueue
      *
      * @return array<string, mixed>
      */
-    private static function describe(string $type, Model $entry): array
+    public static function describe(string $type, Model $entry): array
     {
         return match (true) {
             $entry instanceof CashReceipt => [

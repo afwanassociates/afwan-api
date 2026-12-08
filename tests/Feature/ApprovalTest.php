@@ -35,7 +35,7 @@ describe('approval', function () {
             ->assertJsonPath('data.status', 'pending')
             ->assertJsonPath('data.status_label', 'Pending approval')
             ->assertJsonPath('data.prepared_by', 'Rina')
-            ->assertJsonPath('data.can', ['update' => true, 'delete' => true, 'approve' => false, 'send_back' => false]);
+            ->assertJsonPath('data.can', ['request_edit' => false, 'submit_edit' => false, 'update' => true, 'delete' => true, 'approve' => false, 'send_back' => false]);
         financeSummary('/api/accounts/cash-settings')
             ->assertJsonPath('data.cash_in_hand', 0)
             ->assertJsonPath('data.pending', ['count' => 1, 'in' => 1000, 'out' => 0]);
@@ -46,7 +46,7 @@ describe('approval', function () {
             ->assertJsonPath('message', 'Only the accounts & finance head or an admin can approve entries.');
 
         Sanctum::actingAs($head);
-        $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data', ['pending' => 1, 'returned_mine' => 0, 'is_approver' => true]);
+        $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data', ['pending' => 1, 'returned_mine' => 0, 'is_approver' => true, 'edit_requested' => 0, 'edit_allowed' => 0, 'edit_submitted' => 0, 'edit_todo' => 0, 'is_super_admin' => false]);
         $this->getJson('/api/accounts/approvals')
             ->assertOk()
             ->assertJsonPath('data.0.type', 'cash-receipts')
@@ -61,7 +61,7 @@ describe('approval', function () {
 
         $this->getJson("/api/accounts/cash-receipts/{$id}")
             ->assertJsonPath('data.approved_by', 'Head')
-            ->assertJsonPath('data.can', ['update' => false, 'delete' => false, 'approve' => false, 'send_back' => false]);
+            ->assertJsonPath('data.can', ['request_edit' => true, 'submit_edit' => false, 'update' => false, 'delete' => false, 'approve' => false, 'send_back' => false]);
         financeSummary()->assertJsonPath('data.cash_in_hand', 1000);
         $this->getJson("/api/accounts/parties/{$party->id}/ledger")
             ->assertJsonPath('lines.0.reference', 'CR-2026-0001')
@@ -215,6 +215,6 @@ describe('approval', function () {
             ->assertJsonPath('data.0.return_reason', 'Wrong date');
         $this->getJson('/api/accounts/approvals')->assertJsonPath('data.*.id', [$mineToo]);
         $this->getJson('/api/accounts/approvals/summary')
-            ->assertJsonPath('data', ['pending' => 1, 'returned_mine' => 1, 'is_approver' => false]);
+            ->assertJsonPath('data', ['pending' => 1, 'returned_mine' => 1, 'is_approver' => false, 'edit_requested' => 0, 'edit_allowed' => 0, 'edit_submitted' => 0, 'edit_todo' => 0, 'is_super_admin' => false]);
     });
 });

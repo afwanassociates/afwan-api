@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Gate;
 class CashReceiptController extends Controller
 {
     /** Who prepared, edited, approved or returned an entry. */
-    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name'];
+    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name', 'openEditRequest'];
 
     /** What a party's receipt pays for: companies and their passports. */
     private const LINES = ['lines.company:id,name', 'lines.passports'];

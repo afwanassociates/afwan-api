@@ -52,13 +52,13 @@ class DataReset
         // Only the money: parties stay, so passports keep their reference. Also part of "accounts".
         'transactions' => [
             'label' => 'Accounts transactions',
-            'description' => 'Cash receipts (and which passports they paid for), payments and transfers, owner loans and their bills, ledgers, approvals and the cash opening balance. Parties, owners and passports stay.',
-            'tables' => ['cash_receipt_passports', 'cash_receipt_lines', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers'],
+            'description' => 'Cash receipts (and which passports they paid for), payments and transfers, owner loans and their bills, ledgers, approvals and the cash opening balance, and edit requests. Parties, owners and passports stay.',
+            'tables' => ['cash_receipt_passports', 'cash_receipt_lines', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers'],
         ],
         'accounts' => [
             'label' => 'Accounts',
             'description' => 'Parties (the passports\' references, agencies and persons) and owners, cash receipts, payments and transfers, owner loans and their bill copies, ledgers, approvals, the cash opening balance and the recruitment agents (with their payments).',
-            'tables' => ['party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'parties', 'recruitment_agents'],
+            'tables' => ['entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'parties', 'recruitment_agents'],
         ],
     ];
 

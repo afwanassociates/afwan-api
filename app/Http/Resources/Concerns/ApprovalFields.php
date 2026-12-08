@@ -2,6 +2,8 @@
 
 namespace App\Http\Resources\Concerns;
 
+use App\Enums\EditRequestStatus;
+use App\Enums\UserRole;
 use Illuminate\Http\Request;
 
 /**
@@ -27,7 +29,22 @@ trait ApprovalFields
             'returned_by' => $this->whenLoaded('returner', fn () => $this->returner?->name),
             'returned_at' => $this->returned_at,
             'return_reason' => $this->return_reason,
+            // An approved cash entry is corrected through an edit request (App\Services\EntryEdits).
+            'edit_request' => $this->whenLoaded('openEditRequest', fn () => $this->openEditRequest ? [
+                'id' => $this->openEditRequest->id,
+                'status' => $this->openEditRequest->status->value,
+                'status_label' => $this->openEditRequest->status->label(),
+                'reason' => $this->openEditRequest->reason,
+                'return_reason' => $this->openEditRequest->return_reason,
+            ] : null),
             'can' => [
+                'request_edit' => $this->resource->relationLoaded('openEditRequest')
+                    && $this->isApproved()
+                    && $this->openEditRequest === null
+                    && (bool) $user?->hasRole(...UserRole::accountsTeam()),
+                'submit_edit' => $this->resource->relationLoaded('openEditRequest')
+                    && $this->openEditRequest?->status === EditRequestStatus::Granted
+                    && (bool) $user?->hasRole(...UserRole::accountsTeam()),
                 'update' => (bool) $user?->can('update', $this->resource),
                 'delete' => (bool) $user?->can('delete', $this->resource),
                 'approve' => (bool) $user?->can('approve', $this->resource),

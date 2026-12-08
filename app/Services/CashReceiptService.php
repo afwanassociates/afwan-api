@@ -53,18 +53,19 @@ class CashReceiptService
     /**
      * Edit a pending or returned receipt; it becomes pending again. Its number
      * never changes, even if the date moves to another year.
+     * An approved edit (App\Services\EntryEdits) passes $status Approved: the entry keeps counting.
      *
      * @param  array<string, mixed>  $data  validated StoreCashReceiptRequest data
      */
-    public function update(CashReceipt $receipt, array $data, User $user): CashReceipt
+    public function update(CashReceipt $receipt, array $data, User $user, ApprovalStatus $status = ApprovalStatus::Pending): CashReceipt
     {
         $this->checkDate($data);
 
-        return $this->cashBook->guarded(function () use ($receipt, $data, $user) {
+        return $this->cashBook->guarded(function () use ($receipt, $data, $user, $status) {
             $receipt->fill($this->attributes($data));
             $this->checkLoanReturn($receipt);
             $receipt->updated_by = $user->id;
-            $receipt->status = ApprovalStatus::Pending;
+            $receipt->status = $status;
             $receipt->save();
 
             $this->syncLedgerLine($receipt, $user);
@@ -108,7 +109,7 @@ class CashReceiptService
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    private function attributes(array $data): array
+    public function attributes(array $data): array
     {
         $isBank = $data['payment_method'] === PaymentMethod::Bank->value;
         $isMobile = $data['payment_method'] === PaymentMethod::MobileBanking->value;

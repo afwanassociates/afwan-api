@@ -5,6 +5,7 @@ use App\Http\Controllers\Accounts\CashBookController;
 use App\Http\Controllers\Accounts\CashPaymentController;
 use App\Http\Controllers\Accounts\CashReceiptController;
 use App\Http\Controllers\Accounts\CashTransferController;
+use App\Http\Controllers\Accounts\EditRequestController;
 use App\Http\Controllers\Accounts\ExpenseController;
 use App\Http\Controllers\Accounts\OwnerLoanController;
 use App\Http\Controllers\Accounts\PartyController;
@@ -381,6 +382,13 @@ Route::middleware('auth:sanctum')->group(function () {
                 ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.approve');
             Route::post('/approvals/{type}/{id}/return', [ApprovalController::class, 'sendBack'])
                 ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.return');
+            // Edit requests for approved cash entries: the super admin allows them and approves
+            // the corrected entry (App\Services\EntryEdits).
+            Route::get('/edit-requests', [EditRequestController::class, 'index'])->name('edit-requests.index');
+            Route::post('/edit-requests/{editRequest}/grant', [EditRequestController::class, 'grant'])->name('edit-requests.grant');
+            Route::post('/edit-requests/{editRequest}/decline', [EditRequestController::class, 'decline'])->name('edit-requests.decline');
+            Route::post('/edit-requests/{editRequest}/approve', [EditRequestController::class, 'approve'])->name('edit-requests.approve');
+            Route::post('/edit-requests/{editRequest}/return', [EditRequestController::class, 'sendBack'])->name('edit-requests.return');
         });
         // The copy of a bill an owner paid with a company loan (approvers need to see it too).
         Route::get('/owner-loan-bills/{bill}/copy', [OwnerLoanController::class, 'billCopy'])->name('owner-loan-bills.copy');
@@ -417,6 +425,11 @@ Route::middleware('auth:sanctum')->group(function () {
         // Cash management. Every cash write runs through App\Services\CashBook, so cash in
         // hand, the bank and mobile banking never go negative on any day.
         Route::middleware('permission:accounts.cash')->group(function () {
+            // Asking to edit an approved entry, and saving the corrected one for approval.
+            Route::post('/edit-requests', [EditRequestController::class, 'store'])->name('edit-requests.store');
+            Route::put('/cash-receipts/{cash_receipt}/edit', [EditRequestController::class, 'submitReceipt'])->name('cash-receipts.edit');
+            Route::put('/cash-payments/{cash_payment}/edit', [EditRequestController::class, 'submitPayment'])->name('cash-payments.edit');
+            Route::put('/cash-transfers/{cash_transfer}/edit', [EditRequestController::class, 'submitTransfer'])->name('cash-transfers.edit');
             Route::apiResource('cash-receipts', CashReceiptController::class);
             // Business types, countries and the default country for the cash receive form.
             Route::get('/receipt-options', ReceiptOptionsController::class)->name('receipt-options');

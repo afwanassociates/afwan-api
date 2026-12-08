@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Gate;
 class CashTransferController extends Controller
 {
     /** Who prepared, edited, approved or returned an entry. */
-    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name'];
+    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name', 'openEditRequest'];
 
     public function __construct(private readonly CashTransferService $transfers) {}
 

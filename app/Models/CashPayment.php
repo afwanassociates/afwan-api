@@ -8,6 +8,7 @@ use App\Enums\MobileBankingProvider;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
 use App\Models\Concerns\HasApproval;
+use App\Models\Concerns\HasEditRequests;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -23,7 +24,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'note'])]
 class CashPayment extends Model
 {
-    use HasApproval;
+    use HasApproval, HasEditRequests;
 
     /**
      * @return array<string, string>

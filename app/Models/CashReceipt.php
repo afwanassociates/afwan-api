@@ -7,6 +7,7 @@ use App\Enums\CashReceiptType;
 use App\Enums\MobileBankingProvider;
 use App\Enums\PaymentMethod;
 use App\Models\Concerns\HasApproval;
+use App\Models\Concerns\HasEditRequests;
 use Database\Factories\CashReceiptFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -25,7 +26,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class CashReceipt extends Model
 {
     /** @use HasFactory<CashReceiptFactory> */
-    use HasApproval, HasFactory;
+    use HasApproval, HasEditRequests, HasFactory;
 
     /**
      * @return array<string, string>

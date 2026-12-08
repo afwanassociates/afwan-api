@@ -1,0 +1,171 @@
+<?php
+
+namespace App\Http\Controllers\Accounts;
+
+use App\Enums\EditRequestStatus;
+use App\Enums\UserRole;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Accounts\StoreCashPaymentRequest;
+use App\Http\Requests\Accounts\StoreCashReceiptRequest;
+use App\Http\Requests\Accounts\StoreCashTransferRequest;
+use App\Models\CashPayment;
+use App\Models\CashReceipt;
+use App\Models\CashTransfer;
+use App\Models\EntryEditRequest;
+use App\Models\User;
+use App\Services\EntryEdits;
+use App\Support\ApprovalQueue;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * Edit requests for approved cash entries (App\Services\EntryEdits): the accounts team asks
+ * and saves the corrected entry; the super admin allows, approves, sends back or declines.
+ */
+class EditRequestController extends Controller
+{
+    /** The entry types that may be corrected, as in the approval routes. */
+    private const TYPES = ['cash-receipts', 'cash-payments', 'cash-transfers'];
+
+    /** The Approvals page tab => the request statuses it lists. */
+    private const STAGES = [
+        'requests' => [EditRequestStatus::Requested, EditRequestStatus::Granted],
+        'approval' => [EditRequestStatus::Submitted],
+    ];
+
+    public function __construct(private readonly EntryEdits $edits) {}
+
+    /**
+     * GET /edit-requests?stage=requests|approval — open requests, oldest first: the ones
+     * waiting for the super admin's yes and the allowed ones not edited yet, or the edited
+     * drafts waiting for approval.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        $filters = $request->validate(['stage' => ['sometimes', Rule::in(array_keys(self::STAGES))]]);
+        $statuses = array_map(fn (EditRequestStatus $s) => $s->value, self::STAGES[$filters['stage'] ?? 'requests']);
+
+        $requests = EntryEditRequest::query()
+            ->whereIn('status', $statuses)
+            ->with(['requester:id,name', 'granter:id,name', 'submitter:id,name'])
+            ->with(['entry' => fn (MorphTo $morph) => $morph->morphWith([
+                CashReceipt::class => ['party', 'ownerLoan:id,payment_no'],
+                CashPayment::class => ['party'],
+            ])])
+            ->orderBy('id')
+            ->limit(500)
+            ->get();
+
+        return response()->json([
+            'data' => $requests->filter(fn (EntryEditRequest $r) => $r->entry !== null)
+                ->map(fn (EntryEditRequest $r) => $this->item($r, $request->user()))->values(),
+        ]);
+    }
+
+    /** POST /edit-requests {type, id, reason} — ask to edit an approved entry. */
+    public function store(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'type' => ['required', Rule::in(self::TYPES)],
+            'id' => ['required', 'integer'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ], ['reason.required' => 'Say what is wrong and what it should be.']);
+
+        /** @var CashReceipt|CashPayment|CashTransfer|null $entry */
+        $entry = ApprovalQueue::find($data['type'], (int) $data['id']);
+        abort_if($entry === null, 404);
+
+        return $this->respond($this->edits->request($entry, trim($data['reason']), $request->user()), $request->user());
+    }
+
+    public function grant(Request $request, EntryEditRequest $editRequest): JsonResponse
+    {
+        return $this->respond($this->edits->grant($editRequest, $request->user()), $request->user());
+    }
+
+    public function decline(Request $request, EntryEditRequest $editRequest): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:1000']], ['reason.required' => 'Say why the edit is declined.']);
+
+        return $this->respond($this->edits->decline($editRequest, $request->user(), trim($data['reason'])), $request->user());
+    }
+
+    public function approve(Request $request, EntryEditRequest $editRequest): JsonResponse
+    {
+        return $this->respond($this->edits->approve($editRequest, $request->user()), $request->user());
+    }
+
+    public function sendBack(Request $request, EntryEditRequest $editRequest): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:1000']], ['reason.required' => 'Say what to fix.']);
+
+        return $this->respond($this->edits->sendBack($editRequest, $request->user(), trim($data['reason'])), $request->user());
+    }
+
+    /** PUT /cash-receipts/{id}/edit — the corrected receipt, saved as the request's draft. */
+    public function submitReceipt(StoreCashReceiptRequest $request, CashReceipt $cashReceipt): JsonResponse
+    {
+        return $this->respond($this->edits->submit($cashReceipt, $request->validated(), $request->user()), $request->user());
+    }
+
+    public function submitPayment(StoreCashPaymentRequest $request, CashPayment $cashPayment): JsonResponse
+    {
+        return $this->respond($this->edits->submit($cashPayment, $request->validated(), $request->user()), $request->user());
+    }
+
+    public function submitTransfer(StoreCashTransferRequest $request, CashTransfer $cashTransfer): JsonResponse
+    {
+        return $this->respond($this->edits->submit($cashTransfer, $request->validated(), $request->user()), $request->user());
+    }
+
+    private function respond(EntryEditRequest $editRequest, User $user): JsonResponse
+    {
+        return response()->json(['data' => $this->item($editRequest->fresh(['requester:id,name', 'granter:id,name', 'submitter:id,name', 'entry']), $user)]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function item(EntryEditRequest $request, User $user): array
+    {
+        /** @var CashReceipt|CashPayment|CashTransfer $entry */
+        $entry = $request->entry;
+        $type = (string) array_search($entry::class, ApprovalQueue::TYPES, true);
+        $superAdmin = $user->role === UserRole::SuperAdmin;
+        $team = $user->hasRole(...UserRole::accountsTeam());
+
+        return [
+            'id' => $request->id,
+            'status' => $request->status->value,
+            'status_label' => $request->status->label(),
+            'reason' => $request->reason,
+            'requested_by' => $request->requester?->name,
+            'requested_at' => $request->requested_at?->toIso8601String(),
+            'granted_by' => $request->granter?->name,
+            'granted_at' => $request->granted_at?->toIso8601String(),
+            'submitted_by' => $request->submitter?->name,
+            'submitted_at' => $request->submitted_at?->toIso8601String(),
+            'return_reason' => $request->return_reason,
+            'decline_reason' => $request->decline_reason,
+            'entry' => [
+                ...ApprovalQueue::describe($type, $entry),
+                'id' => $entry->id,
+                'date' => $entry->date->format('Y-m-d'),
+                'amount' => (float) $entry->amount,
+                'note' => $entry->note,
+            ],
+            'changes' => $request->status === EditRequestStatus::Submitted
+                ? $this->edits->differences($entry, $request->changes ?? [])
+                : [],
+            'can' => [
+                'grant' => $superAdmin && $request->status === EditRequestStatus::Requested,
+                'decline' => $superAdmin && $request->isOpen(),
+                'approve' => $superAdmin && $request->status === EditRequestStatus::Submitted,
+                'send_back' => $superAdmin && $request->status === EditRequestStatus::Submitted,
+                'edit' => $team && $request->status === EditRequestStatus::Granted,
+            ],
+        ];
+    }
+}
