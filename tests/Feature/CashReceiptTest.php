@@ -211,7 +211,7 @@ describe('cash receipts', function () {
         Sanctum::actingAs(User::factory()->accountsHead()->create());
         $this->deleteJson("/api/accounts/cash-receipts/{$id}")
             ->assertForbidden()
-            ->assertJsonPath('message', 'Approved entries are locked. Ask an admin to return it for correction before you delete it.');
+            ->assertJsonPath('message', 'Approved entries are locked. Use Request edit to correct it.');
     });
 
     it('filters the list and totals every matching receipt', function () {

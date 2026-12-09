@@ -29,11 +29,16 @@ trait ApprovalFields
             'returned_by' => $this->whenLoaded('returner', fn () => $this->returner?->name),
             'returned_at' => $this->returned_at,
             'return_reason' => $this->return_reason,
+            // Cancelled with the super admin's approval: kept on record, out of the books.
+            'cancelled_by' => $this->whenLoaded('canceller', fn () => $this->canceller?->name),
+            'cancelled_at' => $this->cancelled_at,
+            'cancel_reason' => $this->cancel_reason,
             // An approved cash entry is corrected through an edit request (App\Services\EntryEdits).
             'edit_request' => $this->whenLoaded('openEditRequest', fn () => $this->openEditRequest ? [
                 'id' => $this->openEditRequest->id,
+                'kind' => $this->openEditRequest->kind,
                 'status' => $this->openEditRequest->status->value,
-                'status_label' => $this->openEditRequest->status->label(),
+                'status_label' => $this->openEditRequest->statusLabel(),
                 'reason' => $this->openEditRequest->reason,
                 'return_reason' => $this->openEditRequest->return_reason,
             ] : null),
@@ -42,7 +47,12 @@ trait ApprovalFields
                     && $this->isApproved()
                     && $this->openEditRequest === null
                     && (bool) $user?->hasRole(...UserRole::accountsTeam()),
+                'request_cancel' => $this->resource->relationLoaded('openEditRequest')
+                    && $this->isApproved()
+                    && $this->openEditRequest === null
+                    && (bool) $user?->hasRole(...UserRole::accountsTeam()),
                 'submit_edit' => $this->resource->relationLoaded('openEditRequest')
+                    && ! $this->openEditRequest?->isCancel()
                     && $this->openEditRequest?->status === EditRequestStatus::Granted
                     && (bool) $user?->hasRole(...UserRole::accountsTeam()),
                 'update' => (bool) $user?->can('update', $this->resource),

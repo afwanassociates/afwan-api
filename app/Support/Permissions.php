@@ -54,7 +54,9 @@ class Permissions
         'agents.assign' => ['label' => 'Assign recruitment agents', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['data_entry'], 'available' => self::PASSPORT_TEAM],
         'agents.request_undo' => ['label' => 'Ask to undo an approved agent', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['data_entry'], 'available' => self::PASSPORT_TEAM],
         'agents.undo_approval' => ['label' => 'Undo an agent approval (passport page)', 'group' => 'Passport flow', 'parent' => 'flow.entry_list', 'roles' => ['operation_head'], 'available' => self::PASSPORT_TEAM],
-        'accounts.approve' => ['label' => 'Approve accounts entries', 'group' => 'Accounts', 'parent' => 'accounts.approvals', 'roles' => ['super_admin', 'admin', 'accounts_head'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
+        // The accounts staff's entries. An accounts head's own entries always go to the super
+        // admin, and approved entries are corrected through edit requests (the super admin's).
+        'accounts.approve' => ['label' => 'Approve the accounts staff\'s entries', 'group' => 'Accounts', 'parent' => 'accounts.approvals', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
         'reports.export' => ['label' => 'Download CSV exports (every report and list)', 'group' => 'Reports', 'parent' => null, 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
 
         // The passport flow pages (one entry per step page is added from the workflow) and
@@ -68,6 +70,8 @@ class Permissions
         'steps.record' => ['label' => 'Record step actions', 'group' => 'Passport flow', 'parent' => 'flow.steps', 'roles' => self::PASSPORT_TEAM, 'available' => self::PASSPORT_TEAM],
 
         // The accounts pages and their buttons: the accounts team (Approvals also the approvers).
+        // The money summary on the dashboard (Accounts summary): read-only totals and balances.
+        'accounts.summary' => ['label' => 'Accounts summary (dashboard)', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
         'accounts.parties' => ['label' => 'Party / Owner (and ledgers)', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
         'accounts.party_rates' => ['label' => 'Party Rates', 'group' => 'Accounts', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
         'accounts.cash' => ['label' => 'Cash Management (and Expenses)', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],

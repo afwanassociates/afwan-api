@@ -63,7 +63,7 @@ describe('edit requests for approved entries', function () {
             ->json('data.id');
         $this->postJson('/api/accounts/edit-requests', ['type' => 'cash-receipts', 'id' => $id, 'reason' => 'Again'])
             ->assertUnprocessable()
-            ->assertJsonPath('errors.reason.0', 'This entry already has an open edit request.');
+            ->assertJsonPath('errors.reason.0', 'This entry already has an open edit or cancel request.');
         $this->getJson("/api/accounts/cash-receipts/{$id}")
             ->assertJsonPath('data.edit_request.status', 'requested')
             ->assertJsonPath('data.can.request_edit', false);

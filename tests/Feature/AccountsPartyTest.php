@@ -257,7 +257,7 @@ describe('parties', function () {
         expect(Party::count())->toBe(1);
     })->with(['accounts', 'admin', 'superAdmin', 'dataEntry', 'operationHead']);
 
-    it('keeps parties and cash from admins: they only approve', function (string $role) {
+    it('keeps parties and cash from admins: they only use the Approvals page', function (string $role) {
         $party = Party::factory()->create();
         Sanctum::actingAs(User::factory()->{$role}()->create());
 
@@ -267,7 +267,7 @@ describe('parties', function () {
         $this->getJson('/api/accounts/cash-book')->assertForbidden();
         $this->putJson('/api/accounts/cash-settings', ['opening_balance' => 1, 'opening_date' => '2026-10-01'])->assertMethodNotAllowed();
         $this->getJson('/api/accounts/approvals')->assertOk();
-        $this->getJson('/api/accounts/approvals/summary')->assertOk()->assertJsonPath('data.is_approver', true);
+        $this->getJson('/api/accounts/approvals/summary')->assertOk()->assertJsonPath('data.is_approver', $role === 'superAdmin');
     })->with(['admin', 'superAdmin']);
 
     it('refuses the accounts endpoints to data entry and guests', function () {

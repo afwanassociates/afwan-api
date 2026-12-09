@@ -15,14 +15,16 @@ use App\Models\EntryEditRequest;
 use App\Models\User;
 use App\Services\EntryEdits;
 use App\Support\ApprovalQueue;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 /**
- * Edit requests for approved cash entries (App\Services\EntryEdits): the accounts team asks
- * and saves the corrected entry; the super admin allows, approves, sends back or declines.
+ * Edit and cancel requests for approved cash entries (App\Services\EntryEdits): the accounts
+ * team asks (and saves the corrected entry); the super admin allows, approves, sends back or
+ * declines. Each entry's history lists its requests with what they changed.
  */
 class EditRequestController extends Controller
 {
@@ -64,20 +66,85 @@ class EditRequestController extends Controller
         ]);
     }
 
-    /** POST /edit-requests {type, id, reason} — ask to edit an approved entry. */
+    /** POST /edit-requests {type, id, reason, kind?: edit|cancel} — ask to edit or cancel an approved entry. */
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
             'type' => ['required', Rule::in(self::TYPES)],
             'id' => ['required', 'integer'],
+            'kind' => ['sometimes', Rule::in([EntryEditRequest::KIND_EDIT, EntryEditRequest::KIND_CANCEL])],
             'reason' => ['required', 'string', 'max:1000'],
-        ], ['reason.required' => 'Say what is wrong and what it should be.']);
+        ], ['reason.required' => $request->input('kind') === EntryEditRequest::KIND_CANCEL
+            ? 'Say why this entry must be cancelled.'
+            : 'Say what is wrong and what it should be.']);
 
         /** @var CashReceipt|CashPayment|CashTransfer|null $entry */
-        $entry = ApprovalQueue::find($data['type'], (int) $data['id']);
+        $entry = $this->entry($data['type'], (int) $data['id']);
+
+        return $this->respond($this->edits->request($entry, trim($data['reason']), $request->user(), $data['kind'] ?? EntryEditRequest::KIND_EDIT), $request->user());
+    }
+
+    /**
+     * GET /history/{type}/{id} — the entry's edit and cancel requests, oldest first, with who
+     * asked and decided, and what each approved one changed (everyone on the Approvals page;
+     * the accounts staff see every entry in the cash lists too).
+     */
+    public function history(string $type, int $id): JsonResponse
+    {
+        $entry = $this->entry($type, $id);
+
+        $requests = $entry->editRequests()
+            ->with(['requester:id,name', 'granter:id,name', 'submitter:id,name', 'decider:id,name'])
+            ->orderBy('id')
+            ->get()
+            ->map(fn (EntryEditRequest $r) => [
+                'id' => $r->id,
+                'kind' => $r->kind,
+                'status' => $r->status->value,
+                'status_label' => $r->statusLabel(),
+                'reason' => $r->reason,
+                'requested_by' => $r->requester?->name,
+                'requested_at' => $r->requested_at?->toIso8601String(),
+                'granted_by' => $r->granter?->name,
+                'granted_at' => $r->granted_at?->toIso8601String(),
+                'submitted_by' => $r->submitter?->name,
+                'submitted_at' => $r->submitted_at?->toIso8601String(),
+                'decided_by' => $r->decider?->name,
+                'decided_at' => $r->decided_at?->toIso8601String(),
+                'decline_reason' => $r->decline_reason,
+                'changes' => $r->applied_changes ?? [],
+                'snapshot' => $r->snapshot,
+            ])->values();
+
+        return response()->json(['data' => [
+            'entry' => [
+                ...ApprovalQueue::describe($type, $entry),
+                'id' => $entry->id,
+                'date' => $entry->date->format('Y-m-d'),
+                'amount' => (float) $entry->amount,
+                'status' => $entry->status->value,
+                'status_label' => $entry->status->label(),
+                'prepared_by' => $entry->creator?->name,
+                'approved_by' => $entry->approver?->name,
+                'approved_at' => $entry->approved_at?->toIso8601String(),
+                'cancelled_by' => $entry->canceller?->name,
+                'cancelled_at' => $entry->cancelled_at?->toIso8601String(),
+                'cancel_reason' => $entry->cancel_reason,
+            ],
+            'requests' => $requests,
+        ]]);
+    }
+
+    /**
+     * @return CashReceipt|CashPayment|CashTransfer
+     */
+    private function entry(string $type, int $id): Model
+    {
+        abort_unless(in_array($type, self::TYPES, true), 404);
+        $entry = ApprovalQueue::find($type, $id);
         abort_if($entry === null, 404);
 
-        return $this->respond($this->edits->request($entry, trim($data['reason']), $request->user()), $request->user());
+        return $entry;
     }
 
     public function grant(Request $request, EntryEditRequest $editRequest): JsonResponse
@@ -136,10 +203,13 @@ class EditRequestController extends Controller
         $superAdmin = $user->role === UserRole::SuperAdmin;
         $team = $user->hasRole(...UserRole::accountsTeam());
 
+        $cancel = $request->isCancel();
+
         return [
             'id' => $request->id,
+            'kind' => $request->kind,
             'status' => $request->status->value,
-            'status_label' => $request->status->label(),
+            'status_label' => $request->statusLabel(),
             'reason' => $request->reason,
             'requested_by' => $request->requester?->name,
             'requested_at' => $request->requested_at?->toIso8601String(),
@@ -160,11 +230,14 @@ class EditRequestController extends Controller
                 ? $this->edits->differences($entry, $request->changes ?? [])
                 : [],
             'can' => [
-                'grant' => $superAdmin && $request->status === EditRequestStatus::Requested,
+                'grant' => $superAdmin && ! $cancel && $request->status === EditRequestStatus::Requested,
                 'decline' => $superAdmin && $request->isOpen(),
-                'approve' => $superAdmin && $request->status === EditRequestStatus::Submitted,
-                'send_back' => $superAdmin && $request->status === EditRequestStatus::Submitted,
-                'edit' => $team && $request->status === EditRequestStatus::Granted,
+                // An edit: its saved draft. A cancel: the request itself (no draft).
+                'approve' => $superAdmin && ($cancel
+                    ? $request->status === EditRequestStatus::Requested
+                    : $request->status === EditRequestStatus::Submitted),
+                'send_back' => $superAdmin && ! $cancel && $request->status === EditRequestStatus::Submitted,
+                'edit' => $team && ! $cancel && $request->status === EditRequestStatus::Granted,
             ],
         ];
     }

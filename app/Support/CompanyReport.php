@@ -139,15 +139,19 @@ class CompanyReport
      * - <step>_done: the stage is past that step (completed counts for all);
      * - in_process: flight not confirmed, not unfit and not returned;
      * - returned: handed back to the owner (still counted in the steps it reached).
+     *
+     * $sums replaces these aggregates (the reference report counts each passport once).
+     *
+     * @param  list<string>|null  $sums
      */
-    public function passportCounts(string $groupBy, ?int $referenceId = null, ?int $companyId = null): QueryBuilder
+    public function passportCounts(string $groupBy, ?int $referenceId = null, ?int $companyId = null, ?array $sums = null): QueryBuilder
     {
         return PassportEntry::query()
             ->when($referenceId !== null, fn (Builder $query) => $query->where('reference_id', $referenceId))
             ->when($companyId !== null, fn (Builder $query) => $query->where('company_id', $companyId))
             ->toBase()
             ->select($groupBy)
-            ->selectRaw(implode(', ', $this->countSums()))
+            ->selectRaw(implode(', ', $sums ?? $this->countSums()))
             ->groupBy($groupBy);
     }
 

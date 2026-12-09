@@ -42,6 +42,7 @@ class CashReceipt extends Model
             'amount' => 'decimal:2',
             'payment_method' => PaymentMethod::class,
             'mobile_provider' => MobileBankingProvider::class,
+            'cancelled_lines' => 'array',
         ];
     }
 

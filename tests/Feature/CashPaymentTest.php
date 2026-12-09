@@ -270,7 +270,7 @@ describe('cash payments', function () {
         expect($party->transactions()->count())->toBe(0);
     });
 
-    it('deletes an approved payment only after an admin returns it, removing its ledger line', function () {
+    it('never deletes or returns an approved payment', function () {
         Sanctum::actingAs(User::factory()->accounts()->create());
         receiveCash(5000);
         $party = Party::factory()->create();
@@ -280,12 +280,10 @@ describe('cash payments', function () {
         Sanctum::actingAs(User::factory()->accountsHead()->create());
         $this->deleteJson("/api/accounts/cash-payments/{$id}")->assertForbidden();
         Sanctum::actingAs(User::factory()->admin()->create());
-        $this->postJson("/api/accounts/approvals/cash-payments/{$id}/return", ['reason' => 'Wrong party'])->assertOk();
-
-        // The accounts head deletes it.
-        Sanctum::actingAs(User::factory()->accountsHead()->create());
-        $this->deleteJson("/api/accounts/cash-payments/{$id}")->assertNoContent();
-        expect($party->transactions()->count())->toBe(0);
+        $this->postJson("/api/accounts/approvals/cash-payments/{$id}/return", ['reason' => 'Wrong party'])->assertForbidden();
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->postJson("/api/accounts/approvals/cash-payments/{$id}/return", ['reason' => 'Wrong party'])->assertForbidden();
+        expect($party->transactions()->count())->toBe(1);
     });
 
     it('filters the list and totals every matching payment', function () {

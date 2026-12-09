@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
 /**
@@ -39,7 +40,7 @@ describe('reference report', function () {
         referencePassport($this->star, 'calling', 'waiting')->delete();
     });
 
-    it('lists one row per reference with the company report counts, no quota or balance', function () {
+    it('lists one row per reference, each passport counted once where it is now, no quota or balance', function () {
         Sanctum::actingAs(User::factory()->dataEntry()->create());
 
         $response = $this->getJson('/api/reports/reference-report')->assertOk();
@@ -53,11 +54,15 @@ describe('reference report', function () {
                 'is_active' => true,
                 'total' => 4,
                 'not_started' => 1,
+                'medical_pending' => 0,
                 'medical_unfit' => 1,
-                'medical_fit' => 2,
-                'calling_done' => 2,
-                'visa_done' => 1,
+                // Visa stage: Calling done, waiting for Visa; completed: flown.
+                'medical_fit' => 0,
+                'calling_done' => 1,
+                'visa_done' => 0,
                 'flight_done' => 1,
+                'returned' => 0,
+                // Medical pending to flight done: Calling done + flight done (not the Left over).
                 'in_process' => 2,
             ])
             ->and($response->json('data.0'))->not->toHaveKeys(['quota', 'balance'])
@@ -65,6 +70,28 @@ describe('reference report', function () {
             ->and($response->json('totals'))->toMatchArray(['total' => 5, 'medical_unfit' => 1, 'in_process' => 3])
             ->and($response->json('totals'))->not->toHaveKeys(['quota', 'balance'])
             ->and($response->json('meta.total'))->toBe(2);
+    });
+
+    it('counts a returned passport only as returned, so the places add up to the total', function () {
+        $returned = referencePassport($this->star, 'medical', 'fit');
+        referencePassport($this->star, 'calling', 'waiting');
+        $returnId = DB::table('passport_returns')->insertGetId([
+            'passport_entry_id' => $returned->id, 'return_date' => '2026-12-01', 'receiver_name' => 'Owner',
+            'receiver_phone' => '01700-000000', 'stage' => 'medical', 'stage_status' => 'fit',
+            'returned_by' => User::factory()->create()->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        PassportEntry::query()->whereKey($returned->id)->toBase()->update(['current_return_id' => $returnId]);
+
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        $row = $this->getJson("/api/reports/reference-report?reference_id={$this->star->id}")->assertOk()->json('data.0');
+
+        expect($row)->toMatchArray([
+            'total' => 3, 'medical_pending' => 1, 'medical_fit' => 1, 'calling_done' => 0, 'returned' => 1, 'in_process' => 2,
+        ]);
+        $places = ['not_started', 'medical_pending', 'medical_unfit', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done', 'returned'];
+        expect(collect($places)->sum(fn (string $key) => $row[$key]))->toBe($row['total']);
+        $moving = ['medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done'];
+        expect(collect($moving)->sum(fn (string $key) => $row[$key]))->toBe($row['in_process']);
     });
 
     it('filters by search, type and reference, and sorts', function () {
@@ -109,8 +136,10 @@ describe('reference report', function () {
         $csv = $this->get('/api/reports/reference-report?export=csv')->assertOk()->streamedContent();
         $lines = array_map('str_getcsv', explode("\n", trim(substr($csv, 3))));
 
-        expect($lines[0])->toContain('Reference', 'Type', 'Phone', 'Total', 'In process')
+        expect(array_slice($lines[0], 0, 4))->toBe(['ID', 'Reference', 'Phone', 'Total'])
+            ->and(array_slice($lines[0], -3))->toBe(['In process', 'Returned', 'Unfit'])
             ->and($lines[0])->not->toContain('Balance')
+            ->and($lines[0])->not->toContain('Type')
             ->and($lines[1][1])->toBe('Abdul Karim')
             ->and(end($lines)[0])->toBe('Total');
 

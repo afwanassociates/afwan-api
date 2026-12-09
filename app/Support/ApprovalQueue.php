@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\Gate;
 /**
  * The approval queue: every accounts entry of one status (pending or
  * returned) across receipts, payments, transfers and hand-entered ledger
- * lines, oldest first, in one shape. Approvers see everyone's entries; the
- * accounts team sees only the ones they prepared ("My entries").
+ * lines, oldest first, in one shape. The accounts head and admins see
+ * everyone's entries, the super admin the ones an accounts head prepared or
+ * edited, the accounts staff only their own ("My entries").
  */
 class ApprovalQueue
 {
@@ -38,7 +39,7 @@ class ApprovalQueue
     /** Most entries returned at once (the queue is meant to stay short). */
     private const LIMIT = 500;
 
-    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'returner:id,name'];
+    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'returner:id,name', 'approver:id,name', 'canceller:id,name'];
 
     /**
      * The entry of a type by id, or null (a voucher-owned ledger line is not
@@ -55,10 +56,10 @@ class ApprovalQueue
     /**
      * How many entries have the status; only those prepared by $preparedBy when given.
      */
-    public static function count(ApprovalStatus $status, ?User $preparedBy = null): int
+    public static function count(ApprovalStatus $status, ?User $preparedBy = null, ?bool $byHead = null): int
     {
         return array_sum(array_map(
-            fn (string $model) => self::scoped($model, $status, $preparedBy)->count(),
+            fn (string $model) => self::scoped($model, $status, $preparedBy, $byHead)->count(),
             self::TYPES,
         ));
     }
@@ -66,7 +67,7 @@ class ApprovalQueue
     /**
      * @return list<array<string, mixed>>
      */
-    public static function items(ApprovalStatus $status, ?string $type, User $user, ?User $preparedBy = null): array
+    public static function items(ApprovalStatus $status, ?string $type, User $user, ?User $preparedBy = null, ?bool $byHead = null): array
     {
         $items = [];
 
@@ -75,7 +76,7 @@ class ApprovalQueue
                 continue;
             }
 
-            $query = self::scoped($model, $status, $preparedBy)->with(self::PEOPLE)->limit(self::LIMIT);
+            $query = self::scoped($model, $status, $preparedBy, $byHead)->with(self::PEOPLE)->limit(self::LIMIT);
             match ($model) {
                 CashTransfer::class => null,
                 OwnerLoanBill::class => $query->with('ownerLoan.party'),
@@ -97,11 +98,13 @@ class ApprovalQueue
      * @param  class-string<Model>  $model
      * @return Builder<Model>
      */
-    private static function scoped(string $model, ApprovalStatus $status, ?User $preparedBy = null): Builder
+    private static function scoped(string $model, ApprovalStatus $status, ?User $preparedBy = null, ?bool $byHead = null): Builder
     {
         return $model::query()
             ->where('status', $status->value)
             ->when($preparedBy, fn (Builder $q, User $user) => $q->where('created_by', $user->id))
+            // Only the entries an accounts head prepared or edited (true), or only the others (false).
+            ->when($byHead !== null, fn (Builder $q) => $q->preparedByHead($byHead))
             // Only hand-entered ledger lines: a line written by a receipt, payment or owner loan
             // bill is approved with it.
             ->when($model === PartyTransaction::class, fn (Builder $q) => $q->whereNull('cash_receipt_id')->whereNull('cash_payment_id')->whereNull('owner_loan_bill_id'));
@@ -176,6 +179,10 @@ class ApprovalQueue
             'updated_by' => $entry->updater?->name,
             'returned_by' => $entry->returner?->name,
             'return_reason' => $entry->return_reason,
+            'approved_by' => $entry->approver?->name,
+            'cancelled_by' => $entry->canceller?->name,
+            'cancelled_at' => $entry->cancelled_at?->toIso8601String(),
+            'cancel_reason' => $entry->cancel_reason,
             'created_at' => $entry->created_at?->toIso8601String(),
             'can' => [
                 'approve' => $user->can('approve', $entry),

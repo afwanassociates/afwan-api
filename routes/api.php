@@ -334,9 +334,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/agent-undo-requests/{assignment}/reject', [AgentUndoController::class, 'reject'])->name('agent-undo-requests.reject');
     });
 
-    // The money summary on the dashboard: the accounts head, admin and super admin
-    // (UserRole::financeViewers()). Admins see it here only; they have no cash pages.
-    Route::prefix('finance')->name('finance.')->middleware('role:admin,accounts_head')->group(function () {
+    // The money summary on the dashboard. Settings → Permissions: Accounts summary (the super
+    // admin, admin and the accounts team by default). Admins see it here only; no cash pages.
+    Route::prefix('finance')->name('finance.')->middleware('permission:accounts.summary')->group(function () {
         Route::get('/summary', [CashBookController::class, 'finance'])->name('summary');
     });
 
@@ -389,6 +389,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/edit-requests/{editRequest}/decline', [EditRequestController::class, 'decline'])->name('edit-requests.decline');
             Route::post('/edit-requests/{editRequest}/approve', [EditRequestController::class, 'approve'])->name('edit-requests.approve');
             Route::post('/edit-requests/{editRequest}/return', [EditRequestController::class, 'sendBack'])->name('edit-requests.return');
+            // An approved cash entry's edits and cancel, with what each changed.
+            Route::get('/history/{type}/{id}', [EditRequestController::class, 'history'])
+                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers', 'id' => '[0-9]+'])->name('entries.history');
         });
         // The copy of a bill an owner paid with a company loan (approvers need to see it too).
         Route::get('/owner-loan-bills/{bill}/copy', [OwnerLoanController::class, 'billCopy'])->name('owner-loan-bills.copy');

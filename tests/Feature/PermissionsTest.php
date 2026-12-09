@@ -314,3 +314,26 @@ it('lists each page with its own actions right under it', function () {
         ->and($after('flow.step.flight', 'steps.record'))->toBeTrue()
         ->and($keys[0])->toBe('report.payment');
 });
+
+it('shows the dashboard Accounts summary to the accounts team, and takes it away when switched off', function () {
+    $accounts = User::factory()->accounts()->create();
+    $operations = User::factory()->operationHead()->create();
+
+    Sanctum::actingAs(User::factory()->superAdmin()->create());
+    $pages = collect($this->getJson('/api/super-admin/permissions')->assertOk()->json('data.pages'))->keyBy('key');
+    expect($pages['accounts.summary']['label'])->toBe('Accounts summary (dashboard)')
+        ->and($pages['accounts.summary']['roles']['accounts'])->toBe(['allowed' => true, 'default' => true, 'available' => true]);
+
+    Sanctum::actingAs($accounts);
+    $this->getJson('/api/finance/summary')->assertOk();
+    Sanctum::actingAs($operations);
+    $this->getJson('/api/finance/summary')->assertForbidden();
+
+    Sanctum::actingAs(User::factory()->superAdmin()->create());
+    savePermissions(['accounts' => ['accounts.summary' => false], 'operation_head' => ['accounts.summary' => true]])->assertOk();
+
+    Sanctum::actingAs($accounts);
+    $this->getJson('/api/finance/summary')->assertForbidden();
+    Sanctum::actingAs($operations);
+    $this->getJson('/api/finance/summary')->assertOk();
+});

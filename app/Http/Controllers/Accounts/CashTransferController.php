@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Gate;
 class CashTransferController extends Controller
 {
     /** Who prepared, edited, approved or returned an entry. */
-    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name', 'openEditRequest'];
+    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name', 'canceller:id,name', 'openEditRequest'];
 
     public function __construct(private readonly CashTransferService $transfers) {}
 
@@ -40,7 +40,9 @@ class CashTransferController extends Controller
             ->when($filters['from'] ?? null, fn (Builder $q, string $from) => $q->where('date', '>=', $from))
             ->when($filters['to'] ?? null, fn (Builder $q, string $to) => $q->where('date', '<=', $to))
             ->when($filters['direction'] ?? null, fn (Builder $q, string $direction) => $q->where('direction', $direction))
-            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))
+            // Cancelled entries stay on record but out of the list unless asked for.
+            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status),
+                fn (Builder $q) => $q->where('status', '!=', ApprovalStatus::Cancelled->value))
             ->when($search !== '', fn (Builder $q) => $q->where(function (Builder $q) use ($search) {
                 $pattern = Like::contains($search);
                 $q->where('transfer_no', 'like', $pattern)

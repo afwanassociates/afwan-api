@@ -18,9 +18,10 @@ use Illuminate\Validation\Rule;
 
 /**
  * Approval of accounts entries (Prepared → Approved): the queue, the count for
- * the menu badge, and the approve / return actions. Approvers (accounts head,
- * admin, super admin) see every entry; the accounts team sees only the entries
- * they prepared ("My entries"), to fix the returned ones.
+ * the menu badge, and the approve / return actions. The accounts head approves
+ * the accounts staff's entries; the super admin sees and approves only the ones
+ * an accounts head prepared or edited; admins see every entry but only look; the
+ * accounts staff see only what they prepared ("My entries"), to fix the returned ones.
  */
 class ApprovalController extends Controller
 {
@@ -35,14 +36,23 @@ class ApprovalController extends Controller
         $this->authorizeTeam($request);
 
         $filters = $request->validate([
-            'status' => ['sometimes', Rule::in([ApprovalStatus::Pending->value, ApprovalStatus::Rejected->value])],
+            'status' => ['sometimes', Rule::in([ApprovalStatus::Pending->value, ApprovalStatus::Rejected->value, ApprovalStatus::Cancelled->value])],
             'type' => ['sometimes', 'nullable', Rule::in(array_keys(ApprovalQueue::TYPES))],
         ]);
 
         $status = ApprovalStatus::from($filters['status'] ?? ApprovalStatus::Pending->value);
 
+        // Cancelled entries: every one, for the super admin, the accounts head and admins.
+        if ($status === ApprovalStatus::Cancelled) {
+            abort_unless($this->onlyMine($request) === null, 403);
+
+            return response()->json([
+                'data' => ApprovalQueue::items($status, $filters['type'] ?? null, $request->user()),
+            ]);
+        }
+
         return response()->json([
-            'data' => ApprovalQueue::items($status, $filters['type'] ?? null, $request->user(), $this->onlyMine($request)),
+            'data' => ApprovalQueue::items($status, $filters['type'] ?? null, $request->user(), $this->onlyMine($request), $this->byHead($request->user())),
         ]);
     }
 
@@ -56,9 +66,15 @@ class ApprovalController extends Controller
         $user = $request->user();
 
         return response()->json(['data' => [
-            'pending' => ApprovalQueue::count(ApprovalStatus::Pending, $this->onlyMine($request)),
+            // What waits for this user's decision: the staff's entries for the accounts head, the
+            // accounts heads' entries for the super admin; for the rest their own pending ones.
+            'pending' => match (true) {
+                $user->role === UserRole::SuperAdmin => ApprovalQueue::count(ApprovalStatus::Pending, null, true),
+                Permissions::allows($user, 'accounts.approve') => ApprovalQueue::count(ApprovalStatus::Pending, null, false),
+                default => ApprovalQueue::count(ApprovalStatus::Pending, $this->onlyMine($request)),
+            },
             'returned_mine' => ApprovalQueue::count(ApprovalStatus::Rejected, $user),
-            'is_approver' => Permissions::allows($user, 'accounts.approve'),
+            'is_approver' => $this->isApprover($user),
             // Edit requests of approved cash entries: waiting for the super admin's yes, allowed
             // and not edited yet, and edited drafts waiting for approval.
             'edit_requested' => $requested = EntryEditRequest::query()->where('status', EditRequestStatus::Requested->value)->count(),
@@ -103,17 +119,29 @@ class ApprovalController extends Controller
     }
 
     /**
-     * The accounts team sees only what they prepared; approvers see everything.
+     * The accounts staff see only what they prepared; the approvers and admins see everyone's.
      */
     private function onlyMine(Request $request): ?User
     {
         $user = $request->user();
 
-        return Permissions::allows($user, 'accounts.approve') ? null : $user;
+        return $this->isApprover($user) || $user->role === UserRole::Admin ? null : $user;
+    }
+
+    /** The super admin's queue holds only the entries an accounts head prepared or edited. */
+    private function byHead(User $user): ?bool
+    {
+        return $user->role === UserRole::SuperAdmin ? true : null;
+    }
+
+    /** The accounts head (accounts.approve) and the super admin (the accounts heads' entries). */
+    private function isApprover(User $user): bool
+    {
+        return $user->role === UserRole::SuperAdmin || Permissions::allows($user, 'accounts.approve');
     }
 
     /**
-     * The accounts team (their own entries) and the approvers (admins included).
+     * The accounts team (their own entries), the approvers and the admins (to look).
      */
     private function authorizeTeam(Request $request): void
     {

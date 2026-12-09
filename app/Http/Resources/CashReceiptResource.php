@@ -57,8 +57,9 @@ class CashReceiptResource extends JsonResource
             'mobile_provider_label' => $this->mobile_provider?->label(),
             'mobile_number' => $this->mobile_number,
             'note' => $this->note,
-            // A party's recruitment cash: what it pays for, per company.
-            'companies' => $this->whenLoaded('lines', fn () => $this->lines->map(fn ($line) => [
+            // A party's recruitment cash: what it pays for, per company (a cancelled receipt:
+            // what it paid for before it was cancelled).
+            'companies' => $this->whenLoaded('lines', fn () => $this->isCancelled() ? $this->cancelledLines() : $this->lines->map(fn ($line) => [
                 'company_id' => $line->company_id,
                 'company_name' => $line->company?->name,
                 'amount' => (float) $line->amount,
@@ -70,11 +71,24 @@ class CashReceiptResource extends JsonResource
                     'passport_number' => $passport->passport_number,
                 ])->values(),
             ])->values()),
-            'passport_count' => $this->whenLoaded('lines', fn () => $this->lines->sum(fn ($line) => $line->passports->count())),
+            'passport_count' => $this->whenLoaded('lines', fn () => $this->isCancelled()
+                ? collect($this->cancelledLines())->sum(fn (array $line) => count($line['passports']))
+                : $this->lines->sum(fn ($line) => $line->passports->count())),
             'created_by' => $this->whenLoaded('creator', fn () => $this->creator?->name),
             ...$this->approvalFields($request),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function cancelledLines(): array
+    {
+        return array_map(fn (array $line) => [
+            ...$line,
+            'passports' => array_map(fn (array $p) => array_diff_key($p, ['amount' => true]), $line['passports'] ?? []),
+        ], $this->cancelled_lines ?? []);
     }
 }

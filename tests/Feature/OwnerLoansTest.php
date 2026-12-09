@@ -228,11 +228,9 @@ describe('owner loans', function () {
         $this->postJson("/api/accounts/approvals/owner-loan-bills/{$bill}/approve")->assertOk();
         expect($owner->transactions()->where('type', 'loan_bill')->sole()->status->value)->toBe('approved');
 
-        // The loan cannot be returned for correction while a bill settles it.
-        Sanctum::actingAs(User::factory()->admin()->create());
-        $this->postJson("/api/accounts/approvals/cash-payments/{$loan}/return", ['reason' => 'Wrong owner'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['status' => 'Loan CP-2026-0001 already has returns or bills. Return or delete those first.']);
+        // An approved loan is never returned.
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->postJson("/api/accounts/approvals/cash-payments/{$loan}/return", ['reason' => 'Wrong owner'])->assertForbidden();
 
         // An approved bill is locked.
         Sanctum::actingAs($clerk);

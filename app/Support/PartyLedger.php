@@ -81,7 +81,7 @@ class PartyLedger
 
         $pending = PartyTransaction::query()
             ->where('party_id', $party->id)
-            ->where('status', '!=', ApprovalStatus::Approved->value)
+            ->whereIn('status', [ApprovalStatus::Pending->value, ApprovalStatus::Rejected->value])
             ->with(['cashReceipt.returner:id,name', 'cashPayment.returner:id,name', 'creator:id,name', 'returner:id,name'])
             ->orderBy('date')
             ->orderBy('id')

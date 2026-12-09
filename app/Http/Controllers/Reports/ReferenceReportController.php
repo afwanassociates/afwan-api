@@ -110,8 +110,8 @@ class ReferenceReportController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
 
             fputcsv($out, [
-                'ID', 'Reference', 'Type', 'Phone',
-                ...array_map(fn (string $column) => str($column)->replace('_', ' ')->ucfirst()->toString(), $countColumns),
+                'ID', 'Reference', 'Phone',
+                ...$this->report->columnLabels(),
             ], escape: '');
 
             foreach ($query->lazy() as $reference) {
@@ -120,14 +120,13 @@ class ReferenceReportController extends Controller
                 fputcsv($out, [
                     $row['id'],
                     $this->cell($row['name']),
-                    $row['type_label'],
                     $this->cell($row['phone']),
                     ...array_map(fn (string $column) => $row[$column], $countColumns),
                 ], escape: '');
             }
 
             fputcsv($out, [
-                'Total', '', '', '',
+                'Total', '', '',
                 ...array_map(fn (string $column) => $totals[$column], $countColumns),
             ], escape: '');
 

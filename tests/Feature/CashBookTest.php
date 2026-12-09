@@ -49,7 +49,7 @@ describe('cash opening balance', function () {
             // Today's opening is yesterday's closing (the starting balance, nothing since).
             ->assertJsonPath('data.opening_today', 10000);
 
-        // Accounts users get the opening date only, never the balances or the summary.
+        // Accounts users get the opening date only on Cash Management, never the balances.
         Sanctum::actingAs(User::factory()->accounts()->create());
         $this->getJson('/api/accounts/cash-settings')
             ->assertOk()
@@ -57,7 +57,8 @@ describe('cash opening balance', function () {
             ->assertJsonMissingPath('data.opening_balance')
             ->assertJsonMissingPath('data.cash_in_hand')
             ->assertJsonMissingPath('data.total_received');
-        $this->getJson('/api/finance/summary')->assertForbidden();
+        // The dashboard's Accounts summary: the accounts team too (Settings → Permissions).
+        $this->getJson('/api/finance/summary')->assertOk()->assertJsonPath('data.cash_in_hand', 10000);
 
         // Admins see the summary on the dashboard, but have no cash pages.
         foreach ([User::factory()->admin()->create(), User::factory()->superAdmin()->create()] as $admin) {
@@ -227,7 +228,7 @@ describe('cash transfers', function () {
         $this->getJson('/api/accounts/cash-transfers?q=01712345678')->assertJsonCount(2, 'data');
     });
 
-    it('refuses returning a withdrawal or receipt whose cash was spent later', function () {
+    it('never returns an approved withdrawal or receipt, so spent cash stays counted', function () {
         Sanctum::actingAs($head = User::factory()->accountsHead()->create());
         $party = Party::factory()->create();
         fundAccount(1000);
@@ -237,14 +238,10 @@ describe('cash transfers', function () {
         transfer('deposit', 1200, '2026-10-03')->assertCreated();
         approveAllAccountsEntries();
 
-        // Returning an approved entry is for admins.
-        Sanctum::actingAs(User::factory()->admin()->create());
-        $this->postJson("/api/accounts/approvals/cash-transfers/{$withdrawal}/return", ['reason' => 'Wrong bank'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['status' => 'Not enough cash in hand: the balance would be −৳700.00 on 03-10-2026.']);
-        $this->postJson("/api/accounts/approvals/cash-receipts/{$receiptId}/return", ['reason' => 'Wrong party'])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['status' => 'Not enough cash in hand: the balance would be −৳200.00 on 03-10-2026.']);
+        // Approved entries are corrected through edit requests, never returned.
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->postJson("/api/accounts/approvals/cash-transfers/{$withdrawal}/return", ['reason' => 'Wrong bank'])->assertForbidden();
+        $this->postJson("/api/accounts/approvals/cash-receipts/{$receiptId}/return", ['reason' => 'Wrong party'])->assertForbidden();
 
         Sanctum::actingAs($head);
         financeSummary('/api/accounts/cash-settings')

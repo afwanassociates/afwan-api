@@ -35,7 +35,7 @@ describe('approval', function () {
             ->assertJsonPath('data.status', 'pending')
             ->assertJsonPath('data.status_label', 'Pending approval')
             ->assertJsonPath('data.prepared_by', 'Rina')
-            ->assertJsonPath('data.can', ['request_edit' => false, 'submit_edit' => false, 'update' => true, 'delete' => true, 'approve' => false, 'send_back' => false]);
+            ->assertJsonPath('data.can', ['request_edit' => false, 'request_cancel' => false, 'submit_edit' => false, 'update' => true, 'delete' => true, 'approve' => false, 'send_back' => false]);
         financeSummary('/api/accounts/cash-settings')
             ->assertJsonPath('data.cash_in_hand', 0)
             ->assertJsonPath('data.pending', ['count' => 1, 'in' => 1000, 'out' => 0]);
@@ -43,7 +43,23 @@ describe('approval', function () {
         // The accounts team cannot approve.
         $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")
             ->assertForbidden()
-            ->assertJsonPath('message', 'Only the accounts & finance head or an admin can approve entries.');
+            ->assertJsonPath('message', 'You prepared or edited this entry, so someone else must approve it.');
+
+        // The super admin and admins don't decide the accounts staff's entries; admins only look.
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->getJson('/api/accounts/approvals')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data.pending', 0);
+        $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")
+            ->assertForbidden()
+            ->assertJsonPath('message', 'Only the accounts & finance head approves the accounts staff\'s entries.');
+        Sanctum::actingAs(User::factory()->admin()->create());
+        $this->getJson('/api/accounts/approvals')
+            ->assertOk()
+            ->assertJsonPath('data.0.reference', 'CR-2026-0001')
+            ->assertJsonPath('data.0.can', ['approve' => false, 'send_back' => false]);
+        $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data.is_approver', false);
+        $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")->assertForbidden();
+        $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/return", ['reason' => 'No'])->assertForbidden();
 
         Sanctum::actingAs($head);
         $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data', ['pending' => 1, 'returned_mine' => 0, 'is_approver' => true, 'edit_requested' => 0, 'edit_allowed' => 0, 'edit_submitted' => 0, 'edit_todo' => 0, 'is_super_admin' => false]);
@@ -61,7 +77,7 @@ describe('approval', function () {
 
         $this->getJson("/api/accounts/cash-receipts/{$id}")
             ->assertJsonPath('data.approved_by', 'Head')
-            ->assertJsonPath('data.can', ['request_edit' => true, 'submit_edit' => false, 'update' => false, 'delete' => false, 'approve' => false, 'send_back' => false]);
+            ->assertJsonPath('data.can', ['request_edit' => true, 'request_cancel' => true, 'submit_edit' => false, 'update' => false, 'delete' => false, 'approve' => false, 'send_back' => false]);
         financeSummary()->assertJsonPath('data.cash_in_hand', 1000);
         $this->getJson("/api/accounts/parties/{$party->id}/ledger")
             ->assertJsonPath('lines.0.reference', 'CR-2026-0001')
@@ -73,7 +89,7 @@ describe('approval', function () {
         $this->deleteJson("/api/accounts/cash-receipts/{$id}")->assertForbidden();
     });
 
-    it('never lets anyone approve an entry they prepared or edited, not even the accounts head', function () {
+    it('sends the accounts head\'s own entries to the super admin', function () {
         $head = User::factory()->accountsHead()->create();
         $otherHead = User::factory()->accountsHead()->create();
         $party = Party::factory()->create();
@@ -82,9 +98,30 @@ describe('approval', function () {
         $id = cashIn($party);
         $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")
             ->assertForbidden()
-            ->assertJsonPath('message', 'You prepared or edited this entry, so someone else must approve it.');
+            ->assertJsonPath('message', 'You prepared or edited this entry, so the super admin approves it.');
+        // Not even another accounts head, and it doesn't count on the heads' badge.
+        Sanctum::actingAs($otherHead);
+        $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data.pending', 0);
+        $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")
+            ->assertForbidden()
+            ->assertJsonPath('message', 'An accounts head prepared or edited this entry, so the super admin approves it.');
 
-        // Another head edits it, so now only someone else (an admin) may approve.
+        // An accounts user's entry the head edited goes to the super admin too.
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        $staff = cashIn($party, 500);
+        Sanctum::actingAs($otherHead);
+        $this->putJson("/api/accounts/cash-receipts/{$staff}", [
+            'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
+            'business_type' => 'recruitment', 'country_code' => 'MY',
+            'receipt_type' => 'cash', 'amount' => 600, 'payment_method' => 'cash',
+        ])->assertOk();
+
+        Sanctum::actingAs($superAdmin = User::factory()->superAdmin()->create());
+        $this->getJson('/api/accounts/approvals/summary')->assertJsonPath('data.pending', 2)->assertJsonPath('data.is_approver', true);
+        $this->getJson('/api/accounts/approvals')->assertJsonCount(2, 'data')->assertJsonPath('data.0.can.approve', true);
+        $this->postJson("/api/accounts/approvals/cash-receipts/{$staff}/return", ['reason' => 'Check'])->assertOk();
+
+        // Another head edits it, so now only someone else (the super admin) may approve.
         Sanctum::actingAs($otherHead);
         $this->putJson("/api/accounts/cash-receipts/{$id}", [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
@@ -93,7 +130,7 @@ describe('approval', function () {
         ])->assertOk();
         $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")->assertForbidden();
 
-        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        Sanctum::actingAs($superAdmin);
         $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")->assertOk();
     });
 
@@ -132,26 +169,22 @@ describe('approval', function () {
         financeSummary()->assertJsonPath('data.cash_in_hand', 950);
     });
 
-    it('lets only an admin return an approved entry for correction, which takes it out of the books', function () {
+    it('never returns an approved entry: it is corrected through an edit request', function () {
         $party = Party::factory()->create();
         Sanctum::actingAs(User::factory()->accounts()->create());
         $id = cashIn($party, 1000);
         Sanctum::actingAs($head = User::factory()->accountsHead()->create());
         $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")->assertOk();
 
-        $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/return", ['reason' => 'Typo'])
-            ->assertForbidden()
-            ->assertJsonPath('message', 'Only an admin can return an approved entry for correction.');
-
-        Sanctum::actingAs(User::factory()->admin()->create());
-        $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/return", ['reason' => 'Typo'])->assertOk();
+        foreach ([$head, User::factory()->admin()->create(), User::factory()->superAdmin()->create()] as $user) {
+            Sanctum::actingAs($user);
+            $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/return", ['reason' => 'Typo'])
+                ->assertForbidden()
+                ->assertJsonPath('message', 'An approved entry is not returned: ask to edit it (Request edit).');
+        }
 
         Sanctum::actingAs($head);
-        financeSummary()->assertJsonPath('data.cash_in_hand', 0);
-        $this->getJson("/api/accounts/parties/{$party->id}/ledger")
-            ->assertJsonPath('lines', [])
-            ->assertJsonPath('pending.0.status', 'rejected')
-            ->assertJsonPath('pending.0.return_reason', 'Typo');
+        financeSummary()->assertJsonPath('data.cash_in_hand', 1000);
     });
 
     it('checks cash in hand again when approving a payment', function () {

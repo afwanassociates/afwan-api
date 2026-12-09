@@ -17,14 +17,15 @@ use Illuminate\Auth\Access\Response;
  * Shared rules of the accounts entries that need approval (cash receipts,
  * payments, transfers, hand-entered ledger lines):
  *
- * - the accounts team (accounts, accounts head) prepares them; admins only
- *   approve and return them (from the Approvals page);
+ * - the accounts team (accounts, accounts head) prepares them;
  * - a pending or returned entry may be edited or deleted by whoever prepared
- *   it, or by an approver; an approved entry is locked for everyone;
- * - an approver (accounts head, admin, super admin) approves a pending entry,
- *   never one they prepared or last edited;
- * - an approver returns a pending entry with a reason; only an admin or super
- *   admin returns an approved one for correction.
+ *   it, or by an approver; an approved entry is locked for everyone (it is
+ *   corrected through an edit request, App\Services\EntryEdits);
+ * - the accounts head (Settings → Permissions: accounts.approve) approves or
+ *   returns the accounts staff's pending entries; an entry an accounts head
+ *   prepared or last edited goes to the super admin instead; nobody approves
+ *   an entry they prepared or last edited; admins only look;
+ * - an approved entry is never returned.
  */
 abstract class AccountsEntryPolicy
 {
@@ -56,31 +57,43 @@ abstract class AccountsEntryPolicy
 
     public function approve(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
     {
-        if (! Permissions::allows($user, 'accounts.approve')) {
-            return Response::deny('Only the accounts & finance head or an admin can approve entries.');
-        }
-
         if (! $entry->isPending()) {
             return Response::deny('Only pending entries can be approved.');
         }
 
         if ($entry->isPreparedBy($user)) {
-            return Response::deny('You prepared or edited this entry, so someone else must approve it.');
+            return Response::deny($user->role === UserRole::AccountsHead
+                ? 'You prepared or edited this entry, so the super admin approves it.'
+                : 'You prepared or edited this entry, so someone else must approve it.');
         }
 
-        return Response::allow();
+        return $this->decides($user, $entry);
+    }
+
+    /**
+     * Who decides a pending entry: the super admin when an accounts head prepared or last
+     * edited it, otherwise the accounts head (accounts.approve).
+     */
+    private function decides(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
+    {
+        if ($entry->isPreparedByHead()) {
+            return $user->role === UserRole::SuperAdmin
+                ? Response::allow()
+                : Response::deny('An accounts head prepared or edited this entry, so the super admin approves it.');
+        }
+
+        return Permissions::allows($user, 'accounts.approve')
+            ? Response::allow()
+            : Response::deny('Only the accounts & finance head approves the accounts staff\'s entries.');
     }
 
     public function sendBack(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
     {
         return match ($entry->status) {
-            ApprovalStatus::Pending => Permissions::allows($user, 'accounts.approve')
-                ? Response::allow()
-                : Response::deny('Only the accounts & finance head or an admin can return entries.'),
-            ApprovalStatus::Approved => $user->hasRole(UserRole::Admin, UserRole::SuperAdmin)
-                ? Response::allow()
-                : Response::deny('Only an admin can return an approved entry for correction.'),
+            ApprovalStatus::Pending => $this->decides($user, $entry),
+            ApprovalStatus::Approved => Response::deny('An approved entry is not returned: ask to edit it (Request edit).'),
             ApprovalStatus::Rejected => Response::deny('This entry was already returned.'),
+            ApprovalStatus::Cancelled => Response::deny('This entry was cancelled.'),
         };
     }
 
@@ -91,7 +104,11 @@ abstract class AccountsEntryPolicy
         }
 
         if ($entry->isApproved()) {
-            return Response::deny("Approved entries are locked. Ask an admin to return it for correction before you {$verb} it.");
+            return Response::deny('Approved entries are locked. Use Request edit to correct it.');
+        }
+
+        if ($entry->isCancelled()) {
+            return Response::deny('Cancelled entries are kept as they are, for the record.');
         }
 
         return $entry->created_by === $user->id || Permissions::allows($user, 'accounts.approve')

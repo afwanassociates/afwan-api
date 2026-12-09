@@ -34,7 +34,12 @@ use Throwable;
  * 4. the super admin approves the draft, which then replaces the entry (still approved), or
  *    sends it back to be fixed (Granted again), or declines it.
  *
- * One open request per entry at a time.
+ * Cancelling an approved entry (user, 2026-12-09) is a request of kind "cancel": the team asks
+ * with a reason, the super admin approves (the entry is cancelled: kept on record, out of the
+ * books) or declines it.
+ *
+ * Every approved request keeps what changed (applied_changes) and the entry as it was
+ * (snapshot), for the entry's history. One open request (edit or cancel) per entry at a time.
  */
 class EntryEdits
 {
@@ -43,24 +48,32 @@ class EntryEdits
         private readonly CashPaymentService $payments,
         private readonly CashTransferService $transfers,
         private readonly OwnerLoans $ownerLoans,
+        private readonly CashBook $cashBook,
     ) {}
 
-    public function request(CashReceipt|CashPayment|CashTransfer $entry, string $reason, User $user): EntryEditRequest
+    /**
+     * Ask to edit (kind "edit") or cancel (kind "cancel") an approved entry.
+     */
+    public function request(CashReceipt|CashPayment|CashTransfer $entry, string $reason, User $user, string $kind = EntryEditRequest::KIND_EDIT): EntryEditRequest
     {
+        $cancel = $kind === EntryEditRequest::KIND_CANCEL;
         if (! $user->hasRole(...UserRole::accountsTeam())) {
-            throw new AuthorizationException('Only the accounts team asks to edit an entry.');
+            throw new AuthorizationException($cancel ? 'Only the accounts team asks to cancel an entry.' : 'Only the accounts team asks to edit an entry.');
         }
 
-        return DB::transaction(function () use ($entry, $reason, $user) {
+        return DB::transaction(function () use ($entry, $reason, $user, $kind, $cancel) {
             $entry = $entry->newQuery()->lockForUpdate()->findOrFail($entry->getKey());
             if (! $entry->isApproved()) {
-                throw ValidationException::withMessages(['reason' => 'Only an approved entry needs an edit request. Edit this one directly.']);
+                throw ValidationException::withMessages(['reason' => $cancel
+                    ? 'Only an approved entry is cancelled this way. Delete this one directly.'
+                    : 'Only an approved entry needs an edit request. Edit this one directly.']);
             }
             if ($entry->openEditRequest()->exists()) {
-                throw ValidationException::withMessages(['reason' => 'This entry already has an open edit request.']);
+                throw ValidationException::withMessages(['reason' => 'This entry already has an open edit or cancel request.']);
             }
 
             return $entry->editRequests()->create([
+                'kind' => $kind,
                 'status' => EditRequestStatus::Requested,
                 'reason' => $reason,
                 'requested_by' => $user->id,
@@ -71,6 +84,8 @@ class EntryEdits
 
     public function grant(EntryEditRequest $request, User $user): EntryEditRequest
     {
+        $this->assertKind($request, EntryEditRequest::KIND_EDIT);
+
         return $this->decide($request, $user, [EditRequestStatus::Requested], function (EntryEditRequest $request) use ($user) {
             $request->status = EditRequestStatus::Granted;
             $request->granted_by = $user->id;
@@ -93,6 +108,8 @@ class EntryEdits
     /** Send the draft back to be fixed: the edit stays allowed. */
     public function sendBack(EntryEditRequest $request, User $user, string $reason): EntryEditRequest
     {
+        $this->assertKind($request, EntryEditRequest::KIND_EDIT);
+
         return $this->decide($request, $user, [EditRequestStatus::Submitted], function (EntryEditRequest $request) use ($reason) {
             $request->status = EditRequestStatus::Granted;
             $request->return_reason = $reason;
@@ -116,7 +133,7 @@ class EntryEdits
             /** @var EntryEditRequest|null $request */
             $request = $entry->editRequests()->whereIn('status', EditRequestStatus::open())
                 ->lockForUpdate()->latest('id')->first();
-            if ($request?->status !== EditRequestStatus::Granted) {
+            if ($request?->status !== EditRequestStatus::Granted || $request->isCancel()) {
                 throw ValidationException::withMessages(['status' => $request?->status === EditRequestStatus::Submitted
                     ? 'This edit is already waiting for approval.'
                     : 'The super admin has not allowed an edit of this entry.']);
@@ -152,6 +169,9 @@ class EntryEdits
     public function approve(EntryEditRequest $request, User $user): EntryEditRequest
     {
         $this->assertSuperAdmin($user);
+        if ($request->isCancel()) {
+            return $this->cancel($request, $user);
+        }
 
         return DB::transaction(function () use ($request, $user) {
             $request = EntryEditRequest::query()->lockForUpdate()->findOrFail($request->id);
@@ -163,6 +183,10 @@ class EntryEdits
             if (! $entry->isApproved()) {
                 throw ValidationException::withMessages(['status' => 'This entry is no longer approved, so the edit cannot be applied. Decline it.']);
             }
+
+            // Kept for the entry's history: what changed, and the entry as it was.
+            $request->applied_changes = $this->differences($entry, $request->changes ?? []);
+            $request->snapshot = $this->snapshot($entry);
 
             /** @var User $submitter */
             $submitter = User::query()->findOrFail($request->submitted_by);
@@ -178,6 +202,99 @@ class EntryEdits
 
             return $request;
         });
+    }
+
+    /**
+     * Approve a cancel request: the entry is cancelled. It stays on record (status cancelled,
+     * who and why) but leaves the books: cash, bank and mobile balances, the cash book, the
+     * party ledger and the Payment Report. A receipt's companies and passports move to
+     * cancelled_lines, so the passports it paid are due again. Refused when the cash was
+     * already spent (a day would go negative) or an owner loan has returns or bills.
+     */
+    private function cancel(EntryEditRequest $request, User $user): EntryEditRequest
+    {
+        return $this->cashBook->guarded(function () use ($request, $user) {
+            $request = EntryEditRequest::query()->lockForUpdate()->findOrFail($request->id);
+            if ($request->status !== EditRequestStatus::Requested) {
+                throw ValidationException::withMessages(['status' => 'This cancel request is no longer waiting. Reload the page.']);
+            }
+            /** @var CashReceipt|CashPayment|CashTransfer $entry */
+            $entry = $request->entry()->getQuery()->lockForUpdate()->firstOrFail();
+            if (! $entry->isApproved()) {
+                throw ValidationException::withMessages(['status' => 'This entry is no longer approved, so it cannot be cancelled. Decline the request.']);
+            }
+            if ($entry instanceof CashPayment) {
+                try {
+                    $this->ownerLoans->assertNoSettlements($entry);
+                } catch (ValidationException $e) {
+                    throw ValidationException::withMessages(['status' => collect($e->errors())->flatten()->first()]);
+                }
+            }
+
+            $request->snapshot = $this->snapshot($entry);
+
+            if ($entry instanceof CashReceipt) {
+                $entry->cancelled_lines = $request->snapshot['companies'] ?? [];
+                // The passports it paid are due again (the lines' passports go with them).
+                $entry->lines()->delete();
+            }
+            $entry->status = ApprovalStatus::Cancelled;
+            $entry->cancelled_by = $user->id;
+            $entry->cancelled_at = now();
+            $entry->cancel_reason = $request->reason;
+            $entry->save();
+            if ($entry instanceof CashReceipt || $entry instanceof CashPayment) {
+                $entry->ledgerLine()->update(['status' => ApprovalStatus::Cancelled->value]);
+            }
+
+            $request->status = EditRequestStatus::Approved;
+            $request->decided_by = $user->id;
+            $request->decided_at = now();
+            $request->save();
+
+            return $request;
+        }, 'status');
+    }
+
+    /**
+     * The entry as it is, in words, for its history: every field, and a receipt's companies.
+     *
+     * @return array<string, mixed>
+     */
+    public function snapshot(CashReceipt|CashPayment|CashTransfer $entry): array
+    {
+        $skip = ['id', 'year', 'sequence', 'status', 'created_by', 'updated_by', 'approved_by', 'approved_at',
+            'returned_by', 'returned_at', 'return_reason', 'cancelled_by', 'cancelled_at', 'cancel_reason',
+            'cancelled_lines', 'created_at', 'updated_at'];
+        $fields = [];
+        foreach (array_keys($entry->getAttributes()) as $key) {
+            if (in_array($key, $skip, true)) {
+                continue;
+            }
+            $value = $this->display($entry, $key);
+            if ($value !== '—') {
+                $fields[] = ['field' => $this->label($key), 'value' => $value];
+            }
+        }
+
+        $companies = $entry instanceof CashReceipt
+            ? $entry->lines()->with(['company' => fn ($q) => $q->withTrashed()->select('id', 'name'), 'passports' => fn ($q) => $q->withTrashed()])->get()
+                ->map(fn ($line) => [
+                    'company_id' => $line->company_id,
+                    'company_name' => $line->company?->name,
+                    'amount' => (float) $line->amount,
+                    'is_full_payment' => (bool) $line->is_full_payment,
+                    'passports' => $line->passports->map(fn ($p) => [
+                        'id' => $p->id,
+                        'entry_no' => $p->entry_no,
+                        'passport_name' => $p->passport_name,
+                        'passport_number' => $p->passport_number,
+                        'amount' => $p->pivot->amount !== null ? (float) $p->pivot->amount : null,
+                    ])->values()->all(),
+                ])->values()->all()
+            : [];
+
+        return ['fields' => $fields, 'companies' => $companies];
     }
 
     /**
@@ -240,6 +357,15 @@ class EntryEdits
 
             return $request;
         });
+    }
+
+    private function assertKind(EntryEditRequest $request, string $kind): void
+    {
+        if ($request->kind !== $kind) {
+            throw ValidationException::withMessages(['status' => $request->isCancel()
+                ? 'This is a cancel request: approve or decline it.'
+                : 'This is an edit request.']);
+        }
     }
 
     private function assertSuperAdmin(User $user): void

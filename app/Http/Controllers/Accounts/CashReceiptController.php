@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Gate;
 class CashReceiptController extends Controller
 {
     /** Who prepared, edited, approved or returned an entry. */
-    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name', 'openEditRequest'];
+    private const PEOPLE = ['creator:id,name', 'updater:id,name', 'approver:id,name', 'returner:id,name', 'canceller:id,name', 'openEditRequest'];
 
     /** What a party's receipt pays for: companies and their passports. */
     private const LINES = ['lines.company:id,name', 'lines.passports'];
@@ -46,7 +46,9 @@ class CashReceiptController extends Controller
             ->when($filters['party_type'] ?? null, fn (Builder $q, string $type) => $q->whereRelation('party', 'type', $type))
             ->when($filters['receipt_type'] ?? null, fn (Builder $q, string $type) => $q->where('receipt_type', $type))
             ->when($filters['payment_method'] ?? null, fn (Builder $q, string $method) => $q->where('payment_method', $method))
-            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))
+            // Cancelled entries stay on record but out of the list unless asked for.
+            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status),
+                fn (Builder $q) => $q->where('status', '!=', ApprovalStatus::Cancelled->value))
             ->when($search !== '', fn (Builder $q) => $q->where(function (Builder $q) use ($search) {
                 $pattern = Like::contains($search);
                 $q->where('receipt_no', 'like', $pattern)
