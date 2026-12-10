@@ -3,16 +3,14 @@
 namespace App\Http\Controllers\Reports;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Reports\CompanyPassportsRequest;
 use App\Http\Requests\Reports\CompanyReportRequest;
-use App\Http\Resources\CompanyPassportResource;
-use App\Http\Resources\PassportEntryResource;
-use App\Http\Resources\PassportOverviewResource;
+use App\Http\Requests\Reports\ReportPassportsRequest;
 use App\Models\Company;
 use App\Models\Party;
+use App\Models\PassportEntry;
 use App\Support\CompanyReport;
+use App\Support\GroupedPassports;
 use App\Support\LocalDate;
-use App\Support\PassportOverviewCsv;
 use App\Support\Permissions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -61,35 +59,30 @@ class CompanyReportController extends Controller
     }
 
     /**
-     * A company's passports, every medical status included (paginated), in
-     * the passport list's shape with latest_status. export=csv downloads every
-     * one of them (same filters) in the All Passports CSV's columns.
+     * A company's passports, every medical status included (paginated), reference-wise:
+     * `place` keeps one count column's (Medical pending, In process, …), `reference_id` one
+     * reference's. export=csv downloads every one of them (All Passports CSV columns).
      */
-    public function passports(CompanyPassportsRequest $request, Company $company, PassportOverviewCsv $csv): AnonymousResourceCollection|StreamedResponse
+    public function passports(ReportPassportsRequest $request, Company $company, GroupedPassports $list): AnonymousResourceCollection|StreamedResponse
     {
         Gate::authorize('viewReport', Company::class);
 
-        $export = $request->validated('export') === 'csv';
-        if ($export) {
-            Permissions::authorizeExport($request->user());
-        }
+        return $list->respond($request, $company->passportEntries()->getQuery(), 'reference_id', 'company-'.(Str::slug($company->name) ?: $company->id).'-passports');
+    }
 
-        $passports = $company->passportEntries()
-            ->with($export ? PassportOverviewResource::RELATIONS : PassportEntryResource::RELATIONS)
-            ->when($request->has('stage'), fn (Builder $query) => $query->where('current_stage', $request->validated('stage')))
-            ->when($request->has('stage_status'), fn (Builder $query) => $query->where('stage_status', $request->validated('stage_status')))
-            ->orderByDesc('created_at')
-            ->orderByDesc('id');
+    /**
+     * The passports behind a totals-row number: every company's (the report's country,
+     * company and reference filters), optionally of one count column; reference-wise.
+     */
+    public function allPassports(ReportPassportsRequest $request, GroupedPassports $list): AnonymousResourceCollection|StreamedResponse
+    {
+        Gate::authorize('viewReport', Company::class);
 
-        if ($export) {
-            return $csv->download($passports, 'company-'.(Str::slug($company->name) ?: $company->id).'-passports');
-        }
+        $passports = PassportEntry::query()
+            ->whereNotNull('passport_entries.company_id')
+            ->when($request->validated('country_code'), fn (Builder $query, string $code) => $query->whereHas('company', fn (Builder $query) => $query->where('country_code', $code)));
 
-        $passports = $passports
-            ->paginate($request->integer('per_page', 15))
-            ->withQueryString();
-
-        return CompanyPassportResource::collection($passports);
+        return $list->respond($request, $passports, 'reference_id', 'company-report-passports');
     }
 
     /**
@@ -110,7 +103,7 @@ class CompanyReportController extends Controller
 
             fputcsv($out, [
                 'ID', 'Company', 'Country', 'Quota',
-                ...array_map(fn (string $column) => str($column)->replace('_', ' ')->ucfirst()->toString(), $countColumns),
+                ...$this->report->columnLabels(),
                 'Balance',
             ], escape: '');
 

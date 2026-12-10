@@ -8,35 +8,21 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * The reference-wise report: one row per reference with the company report's
- * passport counts (App\Support\CompanyReport), without quota or balance.
+ * passport counts (App\Support\PassportPlaces), without quota or balance.
  * Worked out at request time; nothing is stored.
  */
 class ReferenceReport
 {
-    public function __construct(protected CompanyReport $companies, protected Workflow $workflow) {}
+    public function __construct(protected CompanyReport $companies, protected PassportPlaces $places) {}
 
     /**
-     * Count columns, in report order. Unlike the company report, each passport is counted
-     * once, where it is now, so total = not_started + medical_pending + medical_unfit +
-     * medical_fit + every <step>_done + returned:
-     *
-     * - not_started (Left over): not sent to medical yet;
-     * - medical_pending: at medical, no result yet; medical_unfit: unfit;
-     * - medical_fit: fit, the first step after medical (Calling) not done yet;
-     * - <step>_done: that step is done and the next one is not (the last: flown);
-     * - returned: handed back to the owner (only here, wherever it was);
-     * - in_process (a sum, not a place): Medical pending to flight done, the Left over, the
-     *   unfit and the returned left out.
+     * Count columns, in report order (App\Support\PassportPlaces: each passport once).
      *
      * @return list<string>
      */
     public function countColumns(): array
     {
-        return [
-            'total', 'not_started', 'medical_pending', 'medical_fit',
-            ...array_map(fn (string $key) => "{$key}_done", $this->workflow->recordStepKeys()),
-            'in_process', 'returned', 'medical_unfit',
-        ];
+        return $this->places->columns();
     }
 
     /**
@@ -46,42 +32,7 @@ class ReferenceReport
      */
     public function columnLabels(): array
     {
-        $steps = $this->workflow->recordStepLabels();
-
-        return [
-            'Total', 'Left over (not sent to medical)', 'Medical pending', 'Medical fit (next step not done)',
-            ...array_map(fn (string $label) => "{$label} done", array_values($steps)),
-            'In process', 'Returned', 'Unfit',
-        ];
-    }
-
-    /**
-     * The SQL aggregates behind countColumns().
-     *
-     * @return list<string>
-     */
-    protected function countSums(): array
-    {
-        $steps = $this->workflow->recordStepKeys();
-        $live = 'current_return_id is null';
-        $stage = fn (string $value) => "current_stage = '{$value}'";
-        $firstAfterMedical = $steps[0] ?? Workflow::COMPLETED;
-
-        $sums = [
-            'count(*) as total',
-            "sum({$live} and ".$stage(Workflow::PASSPORT).') as not_started',
-            "sum({$live} and ".$stage('medical')." and coalesce(stage_status, '') not in ('fit', 'unfit')) as medical_pending",
-            "sum({$live} and ".$stage('medical')." and stage_status = 'unfit') as medical_unfit",
-            "sum({$live} and ((".$stage('medical')." and stage_status = 'fit') or ".$stage($firstAfterMedical).')) as medical_fit',
-        ];
-        foreach ($steps as $index => $key) {
-            $sums[] = "sum({$live} and ".$stage($steps[$index + 1] ?? Workflow::COMPLETED).") as {$key}_done";
-        }
-        $sums[] = 'sum(current_return_id is not null) as returned';
-        // Medical pending to flight done: sent to medical, not unfit, not returned.
-        $sums[] = "sum({$live} and current_stage <> '".Workflow::PASSPORT."' and not (".$stage('medical')." and stage_status = 'unfit')) as in_process";
-
-        return $sums;
+        return $this->places->labels();
     }
 
     /**
@@ -112,7 +63,7 @@ class ReferenceReport
         $sort = ltrim($sort, '-');
 
         $counts = array_map(fn (string $column) => "coalesce(stats.{$column}, 0) as {$column}", $this->countColumns());
-        $stats = $this->companies->passportCounts('reference_id', companyId: $companyId, sums: $this->countSums());
+        $stats = $this->companies->passportCounts('reference_id', companyId: $companyId, sums: $this->places->sums());
 
         // References are client parties (agencies and persons).
         return Party::query()

@@ -284,6 +284,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('reports')->name('reports.')->group(function () {
         Route::middleware('permission:report.companies,report.all_passports,report.returned_passports')->group(function () {
             Route::get('/companies', [CompanyReportController::class, 'index'])->name('companies.index');
+            // The passports behind a totals-row number (every company).
+            Route::get('/company-passports', [CompanyReportController::class, 'allPassports'])->name('companies.all-passports');
             Route::get('/companies/{company}/passports', [CompanyReportController::class, 'passports'])->name('companies.passports');
         });
         // The All Passports overview (lean, read only; same filters as view=overview).
@@ -297,6 +299,8 @@ Route::middleware('auth:sanctum')->group(function () {
         // The reference-wise report (like the company report, without quota or balance).
         Route::middleware('permission:report.references')->group(function () {
             Route::get('/reference-report', [ReferenceReportController::class, 'index'])->name('reference-report.index');
+            // The passports behind a totals-row number (every reference).
+            Route::get('/reference-report/passports', [ReferenceReportController::class, 'allPassports'])->name('reference-report.all-passports');
             Route::get('/reference-report/{reference}/passports', [ReferenceReportController::class, 'passports'])->name('reference-report.passports');
         });
     });

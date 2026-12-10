@@ -77,10 +77,12 @@ describe('All Passports CSV export', function () {
 });
 
 describe('company passports CSV export', function () {
-    it('downloads every passport of the company, newest first, in the All Passports columns', function () {
+    it('downloads every passport of the company, reference-wise and newest first, in the All Passports columns', function () {
         $company = Company::factory()->create(['name' => 'Alpha Builders Sdn Bhd', 'country_code' => 'MY']);
-        PassportEntry::factory()->count(18)->create(['company_id' => $company->id, 'passport_expiry_date' => '2035-01-01']);
-        PassportEntry::factory()->create(['company_id' => $company->id, 'passport_name' => 'NEWEST ONE', 'passport_expiry_date' => '2035-01-01', 'created_at' => now()->addMinute()]);
+        // One reference: the list is grouped by reference, newest first within it.
+        $reference = Party::factory()->person()->create();
+        PassportEntry::factory()->count(18)->create(['company_id' => $company->id, 'reference_id' => $reference->id, 'passport_expiry_date' => '2035-01-01']);
+        PassportEntry::factory()->create(['company_id' => $company->id, 'reference_id' => $reference->id, 'passport_name' => 'NEWEST ONE', 'passport_expiry_date' => '2035-01-01', 'created_at' => now()->addMinute()]);
         PassportEntry::factory()->create(['passport_name' => 'OTHER COMPANY', 'passport_expiry_date' => '2035-01-01']);
         Sanctum::actingAs(User::factory()->accounts()->create());
 

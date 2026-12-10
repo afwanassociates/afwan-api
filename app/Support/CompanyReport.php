@@ -14,14 +14,35 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  */
 class CompanyReport
 {
-    public function __construct(protected Workflow $workflow) {}
+    public function __construct(protected Workflow $workflow, protected PassportPlaces $places) {}
 
     /**
-     * Count columns, in report order.
+     * Count columns, in report order: each passport once, where it is now
+     * (App\Support\PassportPlaces), like the reference report.
      *
      * @return list<string>
      */
     public function countColumns(): array
+    {
+        return $this->places->columns();
+    }
+
+    /**
+     * The column names for the CSV, in countColumns() order.
+     *
+     * @return list<string>
+     */
+    public function columnLabels(): array
+    {
+        return $this->places->labels();
+    }
+
+    /**
+     * The dashboard's count columns (overallCounts()): reached-at-least counts.
+     *
+     * @return list<string>
+     */
+    protected function dashboardColumns(): array
     {
         return [
             'total',
@@ -132,15 +153,8 @@ class CompanyReport
     /**
      * Passport counts per company (or per reference, by `$groupBy`), soft-deleted passports left out,
      * optionally only the passports of one reference (`$referenceId`) or of one company
-     * (`$companyId`, for the reference report):
-     * - medical_fit: past the medical step (a fit medical, even if it has
-     *   since expired); medical_unfit and medical_pending: still at medical
-     *   (pending means the slip date is in); not_started: no slip date yet;
-     * - <step>_done: the stage is past that step (completed counts for all);
-     * - in_process: flight not confirmed, not unfit and not returned;
-     * - returned: handed back to the owner (still counted in the steps it reached).
-     *
-     * $sums replaces these aggregates (the reference report counts each passport once).
+     * (`$companyId`, for the reference report), in App\Support\PassportPlaces' columns (each
+     * passport once, where it is now). $sums replaces those aggregates.
      *
      * @param  list<string>|null  $sums
      */
@@ -151,7 +165,7 @@ class CompanyReport
             ->when($companyId !== null, fn (Builder $query) => $query->where('company_id', $companyId))
             ->toBase()
             ->select($groupBy)
-            ->selectRaw(implode(', ', $sums ?? $this->countSums()))
+            ->selectRaw(implode(', ', $sums ?? $this->places->sums()))
             ->groupBy($groupBy);
     }
 
@@ -165,13 +179,19 @@ class CompanyReport
     {
         $row = PassportEntry::query()->toBase()->selectRaw(implode(', ', $this->countSums()))->first();
 
-        return collect($this->countColumns())
+        return collect($this->dashboardColumns())
             ->mapWithKeys(fn (string $column) => [$column => (int) ($row->{$column} ?? 0)])
             ->all();
     }
 
     /**
-     * The SQL aggregates behind every count column (see passportCounts()).
+     * The dashboard's aggregates (overallCounts()), reached-at-least counts:
+     * - medical_fit: past the medical step (a fit medical, even if it has
+     *   since expired); medical_unfit and medical_pending: still at medical
+     *   (pending means the slip date is in); not_started: no slip date yet;
+     * - <step>_done: the stage is past that step (completed counts for all);
+     * - in_process: flight not confirmed, not unfit and not returned;
+     * - returned: handed back to the owner (still counted in the steps it reached).
      *
      * @return list<string>
      */

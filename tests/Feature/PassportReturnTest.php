@@ -335,7 +335,8 @@ describe('reports', function () {
         Sanctum::actingAs(User::factory()->admin()->create());
         $row = collect($this->getJson('/api/reports/companies?per_page=100')->assertOk()->json('data'))->firstWhere('id', $company->id);
 
-        expect($row)->toMatchArray(['total' => 2, 'in_process' => 1, 'returned' => 1, 'calling_done' => 2]);
+        // Returned counts only as returned (not at Visa any more).
+        expect($row)->toMatchArray(['total' => 2, 'in_process' => 1, 'returned' => 1, 'calling_done' => 1]);
     });
 });
 

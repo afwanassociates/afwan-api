@@ -3,6 +3,7 @@
 use App\Enums\StepStatus;
 use App\Models\Company;
 use App\Models\MedicalRecord;
+use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\PassportStepRecord;
 use App\Models\User;
@@ -132,7 +133,7 @@ describe('company fields', function () {
 });
 
 describe('company report', function () {
-    it('counts each company\'s passports from their stage', function () {
+    it('counts each company\'s passports once, where they are now', function () {
         ['a' => $a, 'b' => $b, 'c' => $c] = reportCompanies();
         Sanctum::actingAs(User::factory()->accounts()->create());
 
@@ -146,25 +147,26 @@ describe('company report', function () {
                 'country_code' => 'MY',
                 'quota' => 10,
                 'total' => 8,
-                // Unfit passports count only as unfit.
-                'medical_fit' => 5,
-                'medical_unfit' => 2,
-                'medical_pending' => 1,
                 'not_started' => 0,
-                'calling_done' => 3,
-                'visa_done' => 2,
-                'bmet_done' => 2,
+                'medical_pending' => 1,
+                // Fit, Calling not done yet (one still at Calling, in process).
+                'medical_fit' => 2,
+                // Calling done, waiting for Visa; BMET done, waiting for the flight; flown.
+                'calling_done' => 1,
+                'visa_done' => 0,
+                'bmet_done' => 1,
                 'flight_done' => 1,
-                // Flight not confirmed and not unfit.
-                'in_process' => 5,
+                // Medical pending to flight done.
+                'in_process' => 6,
                 'returned' => 0,
+                'medical_unfit' => 2,
                 'balance' => 2,
             ])
             ->and($response->json('data.1'))->toMatchArray(['total' => 1, 'medical_pending' => 1, 'in_process' => 1, 'quota' => null, 'balance' => null])
             ->and($response->json('totals'))->toBe([
-                'quota' => 10, 'total' => 9, 'medical_fit' => 5, 'medical_unfit' => 2, 'medical_pending' => 2, 'not_started' => 0,
-                'calling_done' => 3, 'visa_done' => 2, 'bmet_done' => 2, 'flight_done' => 1, 'in_process' => 6, 'returned' => 0,
-                'balance' => 2,
+                'quota' => 10, 'total' => 9, 'not_started' => 0, 'medical_pending' => 2, 'medical_fit' => 2,
+                'calling_done' => 1, 'visa_done' => 0, 'bmet_done' => 1, 'flight_done' => 1, 'in_process' => 7, 'returned' => 0,
+                'medical_unfit' => 2, 'balance' => 2,
             ]);
     });
 
@@ -192,14 +194,16 @@ describe('company report', function () {
         $totals = $this->getJson('/api/reports/companies?per_page=100')->assertOk()->json('totals');
         $stages = PassportEntry::query()->get(['current_stage', 'stage_status']);
 
+        $places = ['not_started', 'medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done', 'returned', 'medical_unfit'];
+        $moving = ['medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done'];
+
+        // Each passport in exactly one place; In process = Medical pending to flight done.
         expect($totals['total'])->toBe(PassportEntry::count())
-            ->and($totals['medical_unfit'])->toBe($stages->where('current_stage', 'medical')->where('stage_status', 'unfit')->count())
-            ->and($totals['medical_pending'])->toBe($stages->where('current_stage', 'medical')->where('stage_status', 'pending')->count())
-            ->and($totals['medical_fit'])->toBe($stages->filter(fn (PassportEntry $p) => ! in_array($p->current_stage, ['passport', 'medical'], true) || $p->stage_status === 'fit')->count())
+            ->and(collect($places)->sum(fn (string $key) => $totals[$key]))->toBe($totals['total'])
+            ->and(collect($moving)->sum(fn (string $key) => $totals[$key]))->toBe($totals['in_process'])
             ->and($totals['not_started'])->toBe($stages->where('current_stage', 'passport')->count())
             ->and($totals['flight_done'])->toBe($stages->where('current_stage', 'completed')->count())
-            ->and($totals['medical_fit'] + $totals['medical_unfit'] + $totals['medical_pending'] + $totals['not_started'])->toBe($totals['total'])
-            ->and($totals['in_process'])->toBe($totals['total'] - $totals['flight_done'] - $totals['medical_unfit']);
+            ->and($totals['medical_unfit'])->toBe($stages->where('current_stage', 'medical')->where('stage_status', 'unfit')->count());
     });
 
     it('exports UTF-8 CSV with a BOM, the date in the file name and a totals row', function () {
@@ -215,15 +219,36 @@ describe('company report', function () {
             ->and($response->headers->get('Content-Type'))->toContain('text/csv')
             // 1 May 2026 in Dhaka (still 30 April in UTC).
             ->and($response->headers->get('Content-Disposition'))->toContain('company-report-01-05-2026.csv')
-            ->and($rows[0])->toBe(['ID', 'Company', 'Country', 'Quota', 'Total', 'Medical fit', 'Medical unfit', 'Medical pending', 'Not started', 'Calling done', 'Visa done', 'Bmet done', 'Flight done', 'In process', 'Returned', 'Balance'])
+            ->and($rows[0])->toBe(['ID', 'Company', 'Country', 'Quota', 'Total', 'Left over (not sent to medical)', 'Medical pending', 'Medical fit (next step not done)', 'Calling / Work Permit done', 'Visa done', 'BMET Clearance done', 'Flight done', 'In process', 'Returned', 'Unfit', 'Balance'])
             ->and($rows)->toHaveCount(4)
-            ->and($rows[1])->toBe([(string) $a->id, '\'=HYPERLINK("x")', 'MY', '10', '8', '5', '2', '1', '0', '3', '2', '2', '1', '5', '0', '2'])
+            ->and($rows[1])->toBe([(string) $a->id, '\'=HYPERLINK("x")', 'MY', '10', '8', '0', '1', '2', '1', '0', '1', '1', '6', '0', '2', '2'])
             ->and($rows[2][15])->toBe('')
-            ->and($rows[3])->toBe(['Total', '', '', '10', '9', '5', '2', '2', '0', '3', '2', '2', '1', '6', '0', '2']);
+            ->and($rows[3])->toBe(['Total', '', '', '10', '9', '0', '2', '2', '1', '0', '1', '1', '7', '0', '2', '2']);
     });
 });
 
 describe('company passports', function () {
+    it('lists the passports behind a number reference-wise, and every company\'s for a total', function () {
+        ['a' => $a, 'b' => $b] = reportCompanies();
+        $karim = Party::factory()->person()->create(['name' => 'Abdul Karim']);
+        PassportEntry::query()->where('company_id', $a->id)->limit(3)->update(['reference_id' => $karim->id]);
+        Sanctum::actingAs(User::factory()->accounts()->create());
+
+        $response = $this->getJson("/api/reports/companies/{$a->id}/passports?per_page=100")->assertOk()
+            ->assertJsonPath('group_by', 'reference');
+        $counts = collect($response->json('group_counts'))->pluck('count', 'id');
+        expect($counts[$karim->id])->toBe(3)
+            ->and($counts->sum())->toBe(8)
+            // Grouped: the reference's passports next to each other.
+            ->and(collect($response->json('data'))->pluck('reference.id')->chunkWhile(fn ($id, $key, $chunk) => $id === $chunk->last())->count())->toBe($counts->count());
+
+        $this->getJson("/api/reports/companies/{$a->id}/passports?place=medical_unfit")->assertOk()->assertJsonPath('meta.total', 2);
+        $this->getJson("/api/reports/companies/{$a->id}/passports?place=in_process&reference_id={$karim->id}")->assertOk();
+        $this->getJson('/api/reports/company-passports?place=medical_pending')->assertOk()->assertJsonPath('meta.total', 2);
+        $this->getJson('/api/reports/company-passports?place=medical_pending&country_code=MY')->assertOk()->assertJsonPath('meta.total', 1);
+        $this->getJson("/api/reports/companies/{$a->id}/passports?place=bogus")->assertUnprocessable();
+    });
+
     it('lists the company\'s passports, unfit included, with latest status and the six steps', function () {
         ['a' => $a, 'b' => $b] = reportCompanies();
         Sanctum::actingAs(User::factory()->accounts()->create());

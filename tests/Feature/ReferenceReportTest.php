@@ -94,6 +94,41 @@ describe('reference report', function () {
         expect(collect($moving)->sum(fn (string $key) => $row[$key]))->toBe($row['in_process']);
     });
 
+    it('lists a reference\'s passports company-wise, with each company\'s count', function () {
+        $other = Company::factory()->create(['name' => 'Alpha Works']);
+        referencePassport($this->karim, 'medical', 'pending', $other);
+        Sanctum::actingAs(User::factory()->accounts()->create());
+
+        $response = $this->getJson("/api/reports/reference-report/{$this->karim->id}/passports?per_page=2")->assertOk();
+        $names = collect($response->json('data'))->pluck('company.name');
+        expect($response->json('group_by'))->toBe('company');
+        $counts = collect($response->json('group_counts'))->pluck('count', 'id');
+
+        // Alpha Works first (A–Z), then its neighbours; every company's count over all pages.
+        expect($names->first())->toBe('Alpha Works')
+            ->and($counts[$other->id])->toBe(1)
+            ->and($counts[$this->gulf->id])->toBe(2)
+            ->and($counts->sum())->toBe(5);
+    });
+
+    it('lists the passports behind a number: one column, one company, or every reference', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        $url = "/api/reports/reference-report/{$this->karim->id}/passports";
+
+        $this->getJson("{$url}?place=medical_unfit")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 1);
+        $this->getJson("{$url}?place=in_process")->assertOk()->assertJsonPath('meta.total', 2);
+        $this->getJson("{$url}?place=in_process&company_id={$this->gulf->id}")->assertOk()->assertJsonPath('meta.total', 2);
+        $this->getJson("{$url}?company_id={$this->gulf->id}&per_page=1")->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 2)->assertJsonPath('meta.last_page', 2);
+        $this->getJson("{$url}?place=bogus")->assertUnprocessable()->assertJsonValidationErrors('place');
+
+        // The totals row: every reference (the deleted passport left out), or one type.
+        $this->getJson('/api/reports/reference-report/passports?place=medical_pending')->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.reference.name', 'Sea Star Overseas');
+        $this->getJson('/api/reports/reference-report/passports')->assertOk()->assertJsonPath('meta.total', 5);
+        $this->getJson('/api/reports/reference-report/passports?type=person')->assertOk()->assertJsonPath('meta.total', 4);
+    });
+
     it('filters by search, type and reference, and sorts', function () {
         Sanctum::actingAs(User::factory()->accounts()->create());
 
