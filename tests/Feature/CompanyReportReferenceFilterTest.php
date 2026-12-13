@@ -40,7 +40,8 @@ describe('company report company and reference filters', function () {
 
         expect($response->json('data.*.id'))->toBe([$alpha->id])
             ->and($response->json('data.0.total'))->toBe(2)
-            ->and($response->json('data.0.not_started'))->toBe(2)
+            // No medical slip yet, agents approved (the factory's): Ready for medical.
+            ->and($response->json('data.0.ready_for_medical'))->toBe(2)
             // The balance still counts every passport of the company (10 - 5).
             ->and($response->json('data.0.balance'))->toBe(5)
             ->and($response->json('totals.total'))->toBe(2)

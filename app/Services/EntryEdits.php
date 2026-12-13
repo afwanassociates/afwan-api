@@ -71,6 +71,8 @@ class EntryEdits
             if ($entry->openEditRequest()->exists()) {
                 throw ValidationException::withMessages(['reason' => 'This entry already has an open edit or cancel request.']);
             }
+            // A receipt or refund behind a cleared passport stays as it is.
+            Clearances::assertEntryFree($entry, 'reason');
 
             return $entry->editRequests()->create([
                 'kind' => $kind,
@@ -183,6 +185,7 @@ class EntryEdits
             if (! $entry->isApproved()) {
                 throw ValidationException::withMessages(['status' => 'This entry is no longer approved, so the edit cannot be applied. Decline it.']);
             }
+            Clearances::assertEntryFree($entry);
 
             // Kept for the entry's history: what changed, and the entry as it was.
             $request->applied_changes = $this->differences($entry, $request->changes ?? []);
@@ -223,6 +226,7 @@ class EntryEdits
             if (! $entry->isApproved()) {
                 throw ValidationException::withMessages(['status' => 'This entry is no longer approved, so it cannot be cancelled. Decline the request.']);
             }
+            Clearances::assertEntryFree($entry);
             if ($entry instanceof CashPayment) {
                 try {
                     $this->ownerLoans->assertNoSettlements($entry);

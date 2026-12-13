@@ -8,9 +8,12 @@ use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
 use App\Http\Requests\Accounts\Concerns\ValidatesMobileBanking;
 use App\Models\CashPayment;
+use App\Models\PassportEntry;
 use App\Support\Normalize;
+use App\Support\PassportMoney;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 /**
  * Record or edit a cash payment (the whole form is sent both times).
@@ -84,7 +87,55 @@ class StoreCashPaymentRequest extends FormRequest
             'bank_account_number' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:30', 'regex:/^[0-9A-Za-z-]+$/'],
             ...$this->mobileBankingRules(),
             'note' => ['nullable', 'string', 'max:500'],
+            // A refund to a party may name the passports it pays back (user, 2026-12-10).
+            'refund_passports' => ['nullable', 'array', 'max:200'],
+            'refund_passports.*.passport_entry_id' => ['required', 'integer', 'distinct'],
+            'refund_passports.*.amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:'.StorePartyRequest::MAX_AMOUNT],
         ];
+    }
+
+    /**
+     * Refund passports: only on a refund to a party, no more than the payment, each the party's
+     * and paid more than it costs (a returned passport's money over its return charge), none
+     * cleared.
+     *
+     * @return list<\Closure>
+     */
+    public function after(): array
+    {
+        return [function (Validator $validator) {
+            $lines = $this->input('refund_passports');
+            if ($validator->errors()->isNotEmpty() || ! is_array($lines) || $lines === []) {
+                return;
+            }
+            if ($this->input('payee_type') !== PayeeType::Client->value || $this->input('payment_type') !== CashPaymentType::Refund->value) {
+                $validator->errors()->add('refund_passports', 'Only a refund to a party pays back passports.');
+
+                return;
+            }
+            $total = array_sum(array_map(fn (array $l) => (float) $l['amount'], $lines));
+            if ($total - (float) $this->input('amount') > 0.004) {
+                $validator->errors()->add('refund_passports', 'The passports\' refunds (৳'.number_format($total, 2).') are more than the amount paid.');
+            }
+            $ids = array_map(fn (array $l) => (int) $l['passport_entry_id'], $lines);
+            $passports = PassportEntry::query()->whereIn('id', $ids)->get(['id', 'entry_no', 'reference_id', 'clearance_id'])->keyBy('id');
+            $balances = PassportMoney::balances($ids, exceptPaymentId: $this->payment()?->id);
+            foreach ($lines as $index => $line) {
+                $passport = $passports->get((int) $line['passport_entry_id']);
+                $extra = $passport ? -($balances[$passport->id] ?? 0) : 0;
+                $message = match (true) {
+                    $passport === null => 'A chosen passport no longer exists.',
+                    $passport->reference_id !== (int) $this->input('party_id') => "Passport #{$passport->entry_no} is not this party's.",
+                    $passport->clearance_id !== null => "Passport #{$passport->entry_no} is cleared: nothing is refunded for it.",
+                    $extra <= 0.004 => "Passport #{$passport->entry_no} has nothing to refund.",
+                    (float) $line['amount'] - $extra > 0.004 => "Passport #{$passport->entry_no}: at most ৳".number_format($extra, 2).' to refund.',
+                    default => null,
+                };
+                if ($message !== null) {
+                    $validator->errors()->add("refund_passports.{$index}.amount", $message);
+                }
+            }
+        }];
     }
 
     /**

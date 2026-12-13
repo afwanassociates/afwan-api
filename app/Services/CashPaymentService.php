@@ -7,9 +7,12 @@ use App\Enums\CashPaymentType;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
 use App\Models\CashPayment;
+use App\Models\PassportEntry;
 use App\Models\RecruitmentAgent;
 use App\Models\User;
+use App\Support\PassportMoney;
 use App\Support\YearlyNumber;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Every cash payment write goes through here: the payment, the line it
@@ -39,6 +42,7 @@ class CashPaymentService
             $payment->save();
 
             $this->syncLedgerLine($payment, $user);
+            $this->syncRefundPassports($payment, $data);
 
             return $payment;
         }, asIfApproved: true);
@@ -61,6 +65,7 @@ class CashPaymentService
             $payment->save();
 
             $this->syncLedgerLine($payment, $user);
+            $this->syncRefundPassports($payment, $data);
 
             return $payment;
         }, asIfApproved: true);
@@ -121,6 +126,33 @@ class CashPaymentService
             'mobile_number' => $isMobile ? $data['mobile_number'] : null,
             'note' => $data['note'] ?? null,
         ];
+    }
+
+    /**
+     * The returned passports a refund pays back (checked by StoreCashPaymentRequest); the
+     * passports are locked first so two refunds never pay back the same money.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function syncRefundPassports(CashPayment $payment, array $data): void
+    {
+        $lines = $payment->payment_type === CashPaymentType::Refund && $payment->party_id !== null
+            ? ($data['refund_passports'] ?? [])
+            : [];
+        $payment->refundPassports()->delete();
+        if ($lines === []) {
+            return;
+        }
+        $ids = array_map(fn (array $l) => (int) $l['passport_entry_id'], $lines);
+        PassportEntry::withTrashed()->whereIn('id', $ids)->lockForUpdate()->pluck('id');
+        $balances = PassportMoney::balances($ids, exceptPaymentId: $payment->id);
+        foreach ($lines as $index => $line) {
+            $id = (int) $line['passport_entry_id'];
+            if ((float) $line['amount'] + ($balances[$id] ?? 0) > 0.004) {
+                throw ValidationException::withMessages(["refund_passports.{$index}.amount" => 'This passport was just refunded elsewhere. Reload and try again.']);
+            }
+            $payment->refundPassports()->create(['passport_entry_id' => $id, 'amount' => $line['amount']]);
+        }
     }
 
     /**

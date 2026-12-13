@@ -26,7 +26,7 @@ class AgentReport
     /** Names of the buckets (as on the report page). */
     public const BUCKET_LABELS = [
         'not_started' => 'No slip yet',
-        'medical_pending' => 'Medical pending',
+        'medical_pending' => 'Medical slip',
         'fit' => 'Fit',
         'unfit' => 'Unfit',
         'calling' => 'Calling',

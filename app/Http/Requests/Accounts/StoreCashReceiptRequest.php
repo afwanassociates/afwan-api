@@ -10,6 +10,7 @@ use App\Http\Requests\Accounts\Concerns\ValidatesMobileBanking;
 use App\Models\CashReceipt;
 use App\Models\PassportEntry;
 use App\Support\Normalize;
+use App\Support\PassportMoney;
 use App\Support\PassportPricing;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
@@ -184,10 +185,12 @@ class StoreCashReceiptRequest extends FormRequest
             $passports = PassportEntry::withTrashed()
                 ->whereIn('id', $ids)
                 ->with(['company' => fn ($q) => $q->withTrashed()->select('id', 'country_code')])
-                ->get(['id', 'entry_no', 'reference_id', 'company_id', 'deleted_at', 'price', 'current_return_id'])
+                ->get(['id', 'entry_no', 'reference_id', 'company_id', 'deleted_at', 'price', 'current_return_id', 'clearance_id'])
                 ->keyBy('id');
             $paidElsewhere = self::paidOffElsewhere($ids, $receiptId);
             $dues = PassportPricing::dues($ids, $receiptId);
+            // Cost - paid (the whole price): more than what is due now means steps still to do.
+            $balances = PassportMoney::balances($ids, $receiptId);
             $onThisReceipt = $receiptId
                 ? DB::table('cash_receipt_passports')->where('cash_receipt_id', $receiptId)->pluck('passport_entry_id')->flip()
                 : collect();
@@ -202,14 +205,20 @@ class StoreCashReceiptRequest extends FormRequest
                         $passport->company_id !== (int) $line['company_id'] => "Passport #{$passport->entry_no} is not for this company.",
                         // The destination is the company's country (the passport's own is the holder's nationality).
                         $passport->company?->country_code !== $this->input('country_code') => "Passport #{$passport->entry_no} is for another country.",
-                        // A returned passport costs nothing: money for it is saved with no passports
-                        // ticked (the party's credit). One already on this receipt may stay.
-                        $passport->current_return_id !== null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} was returned, so it has nothing to pay. Save money for it with no passports ticked: it stays as the party's credit.",
+                        $passport->clearance_id !== null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} is cleared: nothing more is paid for it.",
+                        // A returned passport owes only its return charge: once paid, more money
+                        // for it is saved with no passports ticked (the party's credit).
+                        $passport->current_return_id !== null && ($dues[$passport->id] ?? 0) <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} was returned and its return charge is paid, so it has nothing to pay. Save money for it with no passports ticked: it stays as the party's credit.",
                         $paidElsewhere->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid on {$paidElsewhere->get($passport->id)}.",
                         // Paid off in parts: other receipts already cover its price.
-                        ($dues[$passport->id] ?? null) !== null && $dues[$passport->id] <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid.",
+                        ($dues[$passport->id] ?? null) !== null && $dues[$passport->id] <= 0.004 && ($balances[$passport->id] ?? 0) <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid.",
+                        // Step payments: only what its done steps cost is received.
+                        ($dues[$passport->id] ?? null) !== null && $dues[$passport->id] <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has nothing due now: its done steps are paid. The next step's amount is due once that step is done.",
+                        // Full payment pays off the whole price: not while steps are still to come.
+                        (bool) $line['is_full_payment'] && $passport->current_return_id === null && ($dues[$passport->id] ?? null) !== null
+                            && ($balances[$passport->id] ?? 0) - $dues[$passport->id] > 0.004 => "Passport #{$passport->entry_no} still has steps to come, so it cannot be paid in full yet. Use Part payment for what is due now (৳ ".number_format((float) $dues[$passport->id], 2).').',
                         // Money is received only against a price: the company's standard rate or the party's rate.
-                        $passport->price === null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has no price. The Accounts & Finance Head sets the company's standard rate or this party's rate first.",
+                        $passport->price === null && $passport->current_return_id === null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has no price. The Accounts & Finance Head sets the company's standard rate or this party's rate first.",
                         default => null,
                     };
                     if ($message !== null) {

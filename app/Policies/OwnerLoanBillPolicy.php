@@ -6,8 +6,10 @@ use App\Enums\UserRole;
 use App\Models\CashPayment;
 use App\Models\CashReceipt;
 use App\Models\CashTransfer;
+use App\Models\Clearance;
 use App\Models\OwnerLoanBill;
 use App\Models\PartyTransaction;
+use App\Models\PaymentMove;
 use App\Models\User;
 
 /**
@@ -17,7 +19,7 @@ use App\Models\User;
  */
 class OwnerLoanBillPolicy extends AccountsEntryPolicy
 {
-    public function view(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): bool
+    public function view(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): bool
     {
         return $user->hasRole(...UserRole::accountsTeam(), ...UserRole::approvers());
     }

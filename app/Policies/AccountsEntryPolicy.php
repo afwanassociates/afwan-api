@@ -7,8 +7,10 @@ use App\Enums\UserRole;
 use App\Models\CashPayment;
 use App\Models\CashReceipt;
 use App\Models\CashTransfer;
+use App\Models\Clearance;
 use App\Models\OwnerLoanBill;
 use App\Models\PartyTransaction;
+use App\Models\PaymentMove;
 use App\Models\User;
 use App\Support\Permissions;
 use Illuminate\Auth\Access\Response;
@@ -34,7 +36,7 @@ abstract class AccountsEntryPolicy
         return $user->hasRole(...UserRole::accountsTeam());
     }
 
-    public function view(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): bool
+    public function view(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): bool
     {
         return $this->viewAny($user);
     }
@@ -45,17 +47,17 @@ abstract class AccountsEntryPolicy
         return Permissions::allows($user, 'accounts.prepare');
     }
 
-    public function update(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
+    public function update(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): Response
     {
         return $this->change($user, $entry, 'edit');
     }
 
-    public function delete(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
+    public function delete(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): Response
     {
         return $this->change($user, $entry, 'delete');
     }
 
-    public function approve(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
+    public function approve(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): Response
     {
         if (! $entry->isPending()) {
             return Response::deny('Only pending entries can be approved.');
@@ -74,7 +76,7 @@ abstract class AccountsEntryPolicy
      * Who decides a pending entry: the super admin when an accounts head prepared or last
      * edited it, otherwise the accounts head (accounts.approve).
      */
-    private function decides(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
+    private function decides(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): Response
     {
         if ($entry->isPreparedByHead()) {
             return $user->role === UserRole::SuperAdmin
@@ -87,7 +89,7 @@ abstract class AccountsEntryPolicy
             : Response::deny('Only the accounts & finance head approves the accounts staff\'s entries.');
     }
 
-    public function sendBack(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): Response
+    public function sendBack(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): Response
     {
         return match ($entry->status) {
             ApprovalStatus::Pending => $this->decides($user, $entry),
@@ -97,7 +99,7 @@ abstract class AccountsEntryPolicy
         };
     }
 
-    protected function change(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry, string $verb): Response
+    protected function change(User $user, CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry, string $verb): Response
     {
         if (! $this->viewAny($user)) {
             return Response::deny();

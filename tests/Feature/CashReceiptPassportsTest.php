@@ -248,8 +248,12 @@ describe('cash receipts paying for passports', function () {
         $this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY&receipt_id={$id}")
             ->assertJsonPath('data.0.passports.0.on_this_receipt', true)
             ->assertJsonPath('data.0.passports.0.can_tick', true);
+        // It may keep what it paid toward it (the party's credit, to refund or move), not add to it.
         $this->putJson("/api/accounts/cash-receipts/{$id}", passportReceipt($this->party, [
             ['company' => $this->alNoor, 'amount' => 6000, 'passports' => [$this->noor[0]], 'full' => false],
+        ]))->assertUnprocessable()->assertJsonValidationErrors(['companies.0.amount']);
+        $this->putJson("/api/accounts/cash-receipts/{$id}", passportReceipt($this->party, [
+            ['company' => $this->alNoor, 'amount' => 5000, 'passports' => [$this->noor[0]], 'full' => false],
         ]))->assertOk();
     });
 

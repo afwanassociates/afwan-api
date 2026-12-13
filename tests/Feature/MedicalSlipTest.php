@@ -305,8 +305,8 @@ describe('counts', function () {
         Sanctum::actingAs(User::factory()->accounts()->create());
 
         expect($this->getJson('/api/reports/companies')->json('data.0'))->toMatchArray([
-            // In process: Medical pending to flight done (not the two left over).
-            'total' => 3, 'medical_pending' => 1, 'not_started' => 2, 'medical_fit' => 0, 'in_process' => 1,
+            // In process: Medical pending to flight done (not the two ready for medical).
+            'total' => 3, 'medical_pending' => 1, 'not_started' => 0, 'ready_for_medical' => 2, 'medical_fit' => 0, 'in_process' => 1,
         ]);
     });
 

@@ -2,6 +2,7 @@
 
 use App\Models\Company;
 use App\Models\Party;
+use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,9 @@ describe('reference report', function () {
         $this->idle = Party::factory()->person()->create(['name' => 'Zahid Hasan']);
         $this->gulf = Company::factory()->create(['name' => 'Gulf Star']);
 
+        // No medical slip yet: one waiting for an agent (Left over), one with its agent approved.
+        $waiting = referencePassport($this->karim, 'passport', 'not_started');
+        PassportAgentAssignment::query()->where('passport_entry_id', $waiting->id)->delete();
         referencePassport($this->karim, 'passport', 'not_started');
         referencePassport($this->karim, 'medical', 'unfit');
         referencePassport($this->karim, 'visa', 'waiting', $this->gulf);
@@ -52,8 +56,9 @@ describe('reference report', function () {
                 'type_label' => 'Person',
                 'phone' => '01711-000000',
                 'is_active' => true,
-                'total' => 4,
+                'total' => 5,
                 'not_started' => 1,
+                'ready_for_medical' => 1,
                 'medical_pending' => 0,
                 'medical_unfit' => 1,
                 // Visa stage: Calling done, waiting for Visa; completed: flown.
@@ -62,12 +67,13 @@ describe('reference report', function () {
                 'visa_done' => 0,
                 'flight_done' => 1,
                 'returned' => 0,
-                // Medical pending to flight done: Calling done + flight done (not the Left over).
+                // Medical pending to flight done: Calling done + flight done (not the Left over
+                // or Ready for medical).
                 'in_process' => 2,
             ])
             ->and($response->json('data.0'))->not->toHaveKeys(['quota', 'balance'])
             ->and($response->json('data.1'))->toMatchArray(['total' => 1, 'medical_pending' => 1, 'calling_done' => 0])
-            ->and($response->json('totals'))->toMatchArray(['total' => 5, 'medical_unfit' => 1, 'in_process' => 3])
+            ->and($response->json('totals'))->toMatchArray(['total' => 6, 'not_started' => 1, 'ready_for_medical' => 1, 'medical_unfit' => 1, 'in_process' => 3])
             ->and($response->json('totals'))->not->toHaveKeys(['quota', 'balance'])
             ->and($response->json('meta.total'))->toBe(2);
     });
@@ -88,7 +94,7 @@ describe('reference report', function () {
         expect($row)->toMatchArray([
             'total' => 3, 'medical_pending' => 1, 'medical_fit' => 1, 'calling_done' => 0, 'returned' => 1, 'in_process' => 2,
         ]);
-        $places = ['not_started', 'medical_pending', 'medical_unfit', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done', 'returned'];
+        $places = ['not_started', 'ready_for_medical', 'medical_pending', 'medical_unfit', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done', 'returned'];
         expect(collect($places)->sum(fn (string $key) => $row[$key]))->toBe($row['total']);
         $moving = ['medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done'];
         expect(collect($moving)->sum(fn (string $key) => $row[$key]))->toBe($row['in_process']);
@@ -108,13 +114,15 @@ describe('reference report', function () {
         expect($names->first())->toBe('Alpha Works')
             ->and($counts[$other->id])->toBe(1)
             ->and($counts[$this->gulf->id])->toBe(2)
-            ->and($counts->sum())->toBe(5);
+            ->and($counts->sum())->toBe(6);
     });
 
     it('lists the passports behind a number: one column, one company, or every reference', function () {
         Sanctum::actingAs(User::factory()->accounts()->create());
         $url = "/api/reports/reference-report/{$this->karim->id}/passports";
 
+        $this->getJson("{$url}?place=not_started")->assertOk()->assertJsonPath('meta.total', 1);
+        $this->getJson("{$url}?place=ready_for_medical")->assertOk()->assertJsonPath('meta.total', 1);
         $this->getJson("{$url}?place=medical_unfit")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 1);
         $this->getJson("{$url}?place=in_process")->assertOk()->assertJsonPath('meta.total', 2);
         $this->getJson("{$url}?place=in_process&company_id={$this->gulf->id}")->assertOk()->assertJsonPath('meta.total', 2);
@@ -125,8 +133,8 @@ describe('reference report', function () {
         // The totals row: every reference (the deleted passport left out), or one type.
         $this->getJson('/api/reports/reference-report/passports?place=medical_pending')->assertOk()
             ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.reference.name', 'Sea Star Overseas');
-        $this->getJson('/api/reports/reference-report/passports')->assertOk()->assertJsonPath('meta.total', 5);
-        $this->getJson('/api/reports/reference-report/passports?type=person')->assertOk()->assertJsonPath('meta.total', 4);
+        $this->getJson('/api/reports/reference-report/passports')->assertOk()->assertJsonPath('meta.total', 6);
+        $this->getJson('/api/reports/reference-report/passports?type=person')->assertOk()->assertJsonPath('meta.total', 5);
     });
 
     it('filters by search, type and reference, and sorts', function () {
@@ -160,7 +168,7 @@ describe('reference report', function () {
 
         $this->getJson("/api/reports/reference-report/{$this->karim->id}/passports")
             ->assertOk()
-            ->assertJsonCount(4, 'data')
+            ->assertJsonCount(5, 'data')
             ->assertJsonPath('data.0.reference.id', $this->karim->id)
             ->assertJsonStructure(['data' => [['latest_status', 'can_edit_passport', 'workflow']], 'meta']);
     });

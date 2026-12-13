@@ -7,8 +7,10 @@ use App\Enums\TransferDirection;
 use App\Models\CashPayment;
 use App\Models\CashReceipt;
 use App\Models\CashTransfer;
+use App\Models\Clearance;
 use App\Models\OwnerLoanBill;
 use App\Models\PartyTransaction;
+use App\Models\PaymentMove;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -34,6 +36,8 @@ class ApprovalQueue
         'cash-transfers' => CashTransfer::class,
         'party-transactions' => PartyTransaction::class,
         'owner-loan-bills' => OwnerLoanBill::class,
+        'payment-moves' => PaymentMove::class,
+        'clearances' => Clearance::class,
     ];
 
     /** Most entries returned at once (the queue is meant to stay short). */
@@ -45,12 +49,17 @@ class ApprovalQueue
      * The entry of a type by id, or null (a voucher-owned ledger line is not
      * approved on its own).
      */
-    public static function find(string $type, int $id): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|null
+    public static function find(string $type, int $id): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance|null
     {
         $model = self::TYPES[$type] ?? null;
         $entry = $model ? $model::query()->find($id) : null;
 
-        return $entry instanceof PartyTransaction && ! $entry->isManual() ? null : $entry;
+        // A move made inside a clearance is approved with it.
+        return match (true) {
+            $entry instanceof PartyTransaction && ! $entry->isManual() => null,
+            $entry instanceof PaymentMove && $entry->clearance_id !== null => null,
+            default => $entry,
+        };
     }
 
     /**
@@ -81,6 +90,8 @@ class ApprovalQueue
                 CashTransfer::class => null,
                 OwnerLoanBill::class => $query->with('ownerLoan.party'),
                 CashReceipt::class => $query->with(['party', 'ownerLoan:id,payment_no']),
+                PaymentMove::class => $query->with(['party', 'lines.passport:id,entry_no']),
+                Clearance::class => $query->with(['party', 'passports.passport:id,entry_no', 'move.lines.passport:id,entry_no']),
                 default => $query->with('party'),
             };
 
@@ -107,7 +118,9 @@ class ApprovalQueue
             ->when($byHead !== null, fn (Builder $q) => $q->preparedByHead($byHead))
             // Only hand-entered ledger lines: a line written by a receipt, payment or owner loan
             // bill is approved with it.
-            ->when($model === PartyTransaction::class, fn (Builder $q) => $q->whereNull('cash_receipt_id')->whereNull('cash_payment_id')->whereNull('owner_loan_bill_id'));
+            ->when($model === PartyTransaction::class, fn (Builder $q) => $q->whereNull('cash_receipt_id')->whereNull('cash_payment_id')->whereNull('owner_loan_bill_id'))
+            // A clearance's own move is approved with it.
+            ->when($model === PaymentMove::class, fn (Builder $q) => $q->whereNull('clearance_id'));
     }
 
     /**
@@ -154,6 +167,20 @@ class ApprovalQueue
                 'owner_loan' => true,
                 'has_copy' => $entry->copy_path !== null,
             ],
+            // Paid money moved between a party's passports: no money comes in or goes out.
+            $entry instanceof PaymentMove => [
+                'type' => $type, 'kind' => 'Payment move', 'reference' => $entry->move_no,
+                'title' => $entry->party->name.' ('.$entry->party->code.')',
+                'detail' => self::moveText($entry),
+                'party_id' => $entry->party_id, 'direction' => null,
+            ],
+            $entry instanceof Clearance => [
+                'type' => $type, 'kind' => 'Party clearance', 'reference' => $entry->clearance_no,
+                'title' => $entry->party->name.' ('.$entry->party->code.')',
+                'detail' => 'Clears #'.$entry->passports->map(fn ($p) => $p->passport?->entry_no)->filter()->implode(', #')
+                    .($entry->move ? ' · '.self::moveText($entry->move) : ''),
+                'party_id' => $entry->party_id, 'direction' => null,
+            ],
             $entry instanceof PartyTransaction => [
                 'type' => $type, 'kind' => 'Ledger entry', 'reference' => null,
                 'title' => $entry->type->label().' · '.$entry->party->name.' ('.$entry->party->code.')',
@@ -166,7 +193,7 @@ class ApprovalQueue
     /**
      * @return array<string, mixed>
      */
-    private static function common(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry, User $user): array
+    private static function common(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry, User $user): array
     {
         return [
             'id' => $entry->id,
@@ -191,6 +218,15 @@ class ApprovalQueue
             // Why approving is not offered, for the button's hint.
             'approve_denied' => Gate::forUser($user)->inspect('approve', $entry)->message(),
         ];
+    }
+
+    /** "Moves ৳33,334.00 from #3, #4 to #1, #2". */
+    private static function moveText(PaymentMove $move): string
+    {
+        $from = $move->lines->filter(fn ($l) => (float) $l->amount < 0)->map(fn ($l) => '#'.$l->passport?->entry_no)->implode(', ');
+        $to = $move->lines->filter(fn ($l) => (float) $l->amount > 0)->map(fn ($l) => '#'.$l->passport?->entry_no)->implode(', ');
+
+        return 'Moves ৳'.number_format((float) $move->amount, 2)." from {$from} to {$to}";
     }
 
     /**

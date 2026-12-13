@@ -118,4 +118,14 @@ class CashPayment extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+
+    /**
+     * The returned passports a refund pays back, with how much each (user, 2026-12-10).
+     *
+     * @return HasMany<CashPaymentPassport, $this>
+     */
+    public function refundPassports(): HasMany
+    {
+        return $this->hasMany(CashPaymentPassport::class);
+    }
 }

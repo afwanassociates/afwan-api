@@ -6,8 +6,10 @@ use App\Enums\ApprovalStatus;
 use App\Models\CashPayment;
 use App\Models\CashReceipt;
 use App\Models\CashTransfer;
+use App\Models\Clearance;
 use App\Models\OwnerLoanBill;
 use App\Models\PartyTransaction;
+use App\Models\PaymentMove;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
@@ -23,9 +25,14 @@ use Illuminate\Validation\ValidationException;
  */
 class ApprovalService
 {
-    public function __construct(private readonly CashBook $cashBook, private readonly OwnerLoans $ownerLoans) {}
+    public function __construct(
+        private readonly CashBook $cashBook,
+        private readonly OwnerLoans $ownerLoans,
+        private readonly PaymentMoves $moves,
+        private readonly Clearances $clearances,
+    ) {}
 
-    public function approve(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry, User $user): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill
+    public function approve(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry, User $user): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance
     {
         return $this->cashBook->guarded(function () use ($entry, $user) {
             $entry = $this->locked($entry);
@@ -39,6 +46,12 @@ class ApprovalService
                     $entry->owner_loan_id, $entry->party_id, (float) $entry->amount, exceptReceiptId: $entry->id, atApproval: true),
                 $entry instanceof OwnerLoanBill => fn () => $this->ownerLoans->assertSettleable(
                     $entry->owner_loan_id, null, (float) $entry->amount, exceptBillId: $entry->id, atApproval: true),
+                default => null,
+            };
+            // A payment move or clearance: the passports still give, take and owe what it says.
+            $settles ??= match (true) {
+                $entry instanceof PaymentMove => fn () => $this->moves->assertApprovable($entry),
+                $entry instanceof Clearance => fn () => $this->clearances->assertApprovable($entry),
                 default => null,
             };
             if ($settles !== null) {
@@ -55,12 +68,17 @@ class ApprovalService
             $entry->save();
 
             $this->syncLedgerLine($entry);
+            match (true) {
+                $entry instanceof PaymentMove => $this->moves->logApproved($entry, $user),
+                $entry instanceof Clearance => $this->clearances->approved($entry, $user),
+                default => null,
+            };
 
             return $entry;
         }, 'status');
     }
 
-    public function sendBack(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry, User $user, string $reason): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill
+    public function sendBack(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry, User $user, string $reason): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance
     {
         return $this->cashBook->guarded(function () use ($entry, $user, $reason) {
             $entry = $this->locked($entry);
@@ -81,6 +99,9 @@ class ApprovalService
             $entry->save();
 
             $this->syncLedgerLine($entry);
+            if ($entry instanceof Clearance) {
+                $this->clearances->sentBack($entry, $user);
+            }
 
             return $entry;
         }, 'status');
@@ -89,12 +110,12 @@ class ApprovalService
     /**
      * The entry re-read under a row lock, so two approvers never act at once.
      *
-     * @template T of CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill
+     * @template T of CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance
      *
      * @param  T  $entry
      * @return T
      */
-    private function locked(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill
+    private function locked(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance
     {
         return $entry->newQuery()->lockForUpdate()->findOrFail($entry->getKey());
     }
@@ -102,7 +123,7 @@ class ApprovalService
     /**
      * A receipt's, payment's or owner loan bill's ledger line follows its status.
      */
-    private function syncLedgerLine(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill $entry): void
+    private function syncLedgerLine(CashReceipt|CashPayment|CashTransfer|PartyTransaction|OwnerLoanBill|PaymentMove|Clearance $entry): void
     {
         if ($entry instanceof CashReceipt || $entry instanceof CashPayment || $entry instanceof OwnerLoanBill) {
             $entry->ledgerLine()->update(['status' => $entry->status->value]);

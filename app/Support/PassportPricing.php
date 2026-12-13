@@ -56,6 +56,10 @@ class PassportPricing
         if ($passport->exists && ! $passport->isDirty(['reference_id', 'company_id'])) {
             return;
         }
+        // A cleared passport keeps the price its clearance settled.
+        if ($passport->exists && $passport->clearance_id !== null) {
+            return;
+        }
         [$passport->price, $passport->price_source] = self::rateFor($passport->reference_id, $passport->company_id);
     }
 
@@ -103,7 +107,8 @@ class PassportPricing
     {
         $result = ['filled' => 0, 'updated' => 0, 'kept' => 0];
 
-        $scope->get(['id', 'entry_no', 'passport_name', 'reference_id', 'company_id', 'price', 'price_source', 'current_return_id', 'deleted_at'])
+        // A cleared passport keeps its price (its clearance says it is fully paid).
+        $scope->whereNull('clearance_id')->get(['id', 'entry_no', 'passport_name', 'reference_id', 'company_id', 'price', 'price_source', 'current_return_id', 'deleted_at'])
             ->each(function (PassportEntry $passport) use ($updateExisting, &$result) {
                 [$price, $source] = self::rateFor($passport->reference_id, $passport->company_id);
                 $unpriced = $passport->price === null;
@@ -135,20 +140,19 @@ class PassportPricing
     }
 
     /**
-     * Per passport: what every receipt line paid toward it (its kept share), approved or not.
-     * $exceptReceiptId leaves out the receipt being edited.
+     * Per passport: what was paid toward it (net: receipt shares, approved or not, plus approved
+     * payment moves, less refunds; App\Support\PassportMoney). $exceptReceiptId leaves out the
+     * receipt being edited. Filter it with crp.passport_entry_id.
      */
     public static function shares(?int $exceptReceiptId = null): QueryBuilder
     {
-        return DB::table('cash_receipt_passports as crp')
-            ->when($exceptReceiptId, fn (QueryBuilder $q, int $id) => $q->where('crp.cash_receipt_id', '!=', $id))
-            ->selectRaw('crp.passport_entry_id, sum(crp.amount) as paid')
-            ->groupBy('crp.passport_entry_id');
+        return PassportMoney::paid($exceptReceiptId);
     }
 
     /**
-     * What is left to pay on each passport, leaving out $exceptReceiptId: price minus what
-     * other receipts paid. Null for a passport without a price (no limit).
+     * What may still be received for each passport, leaving out $exceptReceiptId: what it owes
+     * now (its done steps, App\Support\StepCharges; a returned one its charge) minus what was
+     * paid toward it. Null for a passport without a price (no limit).
      *
      * @param  list<int>  $ids
      * @return array<int, float|null>
@@ -158,11 +162,24 @@ class PassportPricing
         if ($ids === []) {
             return [];
         }
-        $paid = self::shares($exceptReceiptId)->whereIn('crp.passport_entry_id', $ids)->pluck('paid', 'passport_entry_id');
 
-        return PassportEntry::withTrashed()->whereIn('id', $ids)->pluck('price', 'id')
-            ->map(fn ($price, $id) => $price === null ? null : max(0.0, round((float) $price - (float) ($paid[$id] ?? 0), 2)))
-            ->all();
+        $dues = collect(PassportMoney::duesNow($ids, $exceptReceiptId))
+            ->map(fn (?float $due) => $due === null ? null : max(0.0, $due));
+
+        // The receipt being edited may keep what it already paid toward a passport (one returned
+        // since, or paid ahead of its steps before step payments), but not add to it.
+        if ($exceptReceiptId !== null) {
+            $own = DB::table('cash_receipt_passports')->where('cash_receipt_id', $exceptReceiptId)
+                ->whereIn('passport_entry_id', $ids)
+                ->pluck('amount', 'passport_entry_id');
+            foreach ($own as $id => $amount) {
+                if ($dues->has($id) && $dues[$id] !== null) {
+                    $dues[$id] = max((float) $dues[$id], round((float) $amount, 2));
+                }
+            }
+        }
+
+        return $dues->all();
     }
 
     /**

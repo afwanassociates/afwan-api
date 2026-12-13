@@ -15,6 +15,8 @@ use App\Http\Controllers\Accounts\PartyTransactionController;
 use App\Http\Controllers\Accounts\PassportRatesController;
 use App\Http\Controllers\Accounts\PaymentReportController;
 use App\Http\Controllers\Accounts\ReceiptOptionsController;
+use App\Http\Controllers\Accounts\SettlementController;
+use App\Http\Controllers\Accounts\StepDuesController;
 use App\Http\Controllers\Admin\CompanyController as AdminCompanyController;
 use App\Http\Controllers\Admin\CountryController;
 use App\Http\Controllers\Admin\MedicalCenterController;
@@ -351,11 +353,18 @@ Route::middleware('auth:sanctum')->group(function () {
     // The rates: the Payment Report and the Party Rates page.
     Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])
         ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.rates');
+    // Step payments by reference and company: passports per step, rates, paid and due (user,
+    // 2026-12-10, the agent sheet).
+    Route::get('/payment-report/steps', StepDuesController::class)
+        ->middleware('permission:report.payment')->name('payment-report.steps');
+    Route::get('/payment-report/step-rates', [PassportRatesController::class, 'stepRates'])
+        ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.step-rates');
     // Passport prices (company rates, reference rates): Settings → Permissions
     // "Set passport prices" (the accounts head by default).
     Route::prefix('payment-report')->name('payment-report.')->middleware('permission:accounts.set_prices')->group(function () {
         Route::put('/rates/companies/{company}', [PassportRatesController::class, 'company'])->name('rates.company');
         Route::put('/rates/references', [PassportRatesController::class, 'reference'])->name('rates.reference');
+        Route::put('/step-rates', [PassportRatesController::class, 'setStepRates'])->name('step-rates.set');
     });
 
     Route::prefix('accounts-head')->name('accounts-head.')->middleware('role:accounts_head')->group(function () {
@@ -383,9 +392,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
             Route::get('/approvals/summary', [ApprovalController::class, 'summary'])->name('approvals.summary');
             Route::post('/approvals/{type}/{id}/approve', [ApprovalController::class, 'approve'])
-                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.approve');
+                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills|payment-moves|clearances', 'id' => '[0-9]+'])->name('approvals.approve');
             Route::post('/approvals/{type}/{id}/return', [ApprovalController::class, 'sendBack'])
-                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills', 'id' => '[0-9]+'])->name('approvals.return');
+                ->where(['type' => 'cash-receipts|cash-payments|cash-transfers|party-transactions|owner-loan-bills|payment-moves|clearances', 'id' => '[0-9]+'])->name('approvals.return');
             // Edit requests for approved cash entries: the super admin allows them and approves
             // the corrected entry (App\Services\EntryEdits).
             Route::get('/edit-requests', [EditRequestController::class, 'index'])->name('edit-requests.index');
@@ -397,6 +406,15 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/history/{type}/{id}', [EditRequestController::class, 'history'])
                 ->where(['type' => 'cash-receipts|cash-payments|cash-transfers', 'id' => '[0-9]+'])->name('entries.history');
         });
+        // Party settlement (user, 2026-12-10): a payment move or clearance (its letter), for the
+        // team and the approvers; the super admin cancels an approved one.
+        Route::middleware('permission:accounts.approvals,accounts.parties')->group(function () {
+            Route::get('/clearances/{clearance}', [SettlementController::class, 'clearance'])->name('clearances.show');
+            Route::get('/payment-moves/{move}', [SettlementController::class, 'move'])->name('payment-moves.show');
+        });
+        Route::post('/approvals/{type}/{id}/cancel', [SettlementController::class, 'cancel'])
+            ->middleware('permission:accounts.approvals')
+            ->where(['type' => 'payment-moves|clearances', 'id' => '[0-9]+'])->name('approvals.cancel');
         // The copy of a bill an owner paid with a company loan (approvers need to see it too).
         Route::get('/owner-loan-bills/{bill}/copy', [OwnerLoanController::class, 'billCopy'])->name('owner-loan-bills.copy');
     });
@@ -423,6 +441,12 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::delete('/parties/{party}', [PartyController::class, 'destroy'])->name('parties.destroy');
             Route::get('/parties/{party}/ledger', PartyLedgerController::class)->name('parties.ledger');
             Route::get('/parties/{party}/passports', PartyPassportsController::class)->name('parties.passports');
+            // Settling the party's passports: moves between them and clearances.
+            Route::get('/parties/{party}/settlement', [SettlementController::class, 'show'])->name('parties.settlement');
+            Route::post('/parties/{party}/payment-moves', [SettlementController::class, 'storeMove'])->name('parties.payment-moves.store');
+            Route::delete('/payment-moves/{move}', [SettlementController::class, 'destroyMove'])->name('payment-moves.destroy');
+            Route::post('/parties/{party}/clearances', [SettlementController::class, 'storeClearance'])->name('parties.clearances.store');
+            Route::delete('/clearances/{clearance}', [SettlementController::class, 'destroyClearance'])->name('clearances.destroy');
             // Receivable and refund lines entered by hand (payments come from cash receipts).
             Route::post('/parties/{party}/transactions', [PartyTransactionController::class, 'store'])->name('parties.transactions.store');
             Route::patch('/party-transactions/{transaction}', [PartyTransactionController::class, 'update'])->name('party-transactions.update');

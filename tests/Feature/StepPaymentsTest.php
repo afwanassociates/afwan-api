@@ -1,0 +1,175 @@
+<?php
+
+use App\Models\Company;
+use App\Models\Party;
+use App\Models\PassportEntry;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
+
+/**
+ * Step payments (user, 2026-12-10, the agent sheet): a reference owes for each step done
+ * (Fit, Calling, Visa: its own amounts per company), the whole price once flown; nothing more
+ * than what is due now is received.
+ */
+describe('step payments', function () {
+    beforeEach(function () {
+        $this->staff = User::factory()->accounts()->create();
+        $this->head = User::factory()->accountsHead()->create();
+        $this->party = Party::factory()->agency()->create(['name' => 'Bangla Tour and Travels']);
+        $this->company = Company::factory()->create(['name' => 'LNN Trade Wind', 'country_code' => 'MY', 'rate' => null]);
+
+        // Price 8,00,000 (the party rate); step payments apart: Fit 1,00,000, Calling 1,50,000,
+        // Visa 3,00,000, Flight the rest (2,50,000).
+        Sanctum::actingAs($this->head);
+        $this->putJson('/api/payment-report/rates/references', [
+            'party_id' => $this->party->id, 'company_id' => $this->company->id, 'rate' => 800000,
+        ])->assertOk();
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id,
+            'steps' => ['medical' => 100000, 'calling' => 150000, 'visa' => 300000],
+        ])->assertOk();
+        Sanctum::actingAs($this->staff);
+
+        $make = function (string $stage, string $status) {
+            $passport = PassportEntry::factory()->create([
+                'reference_id' => $this->party->id, 'company_id' => $this->company->id, 'country_code' => 'BD',
+            ]);
+            DB::table('passport_entries')->where('id', $passport->id)->update(['current_stage' => $stage, 'stage_status' => $status]);
+
+            return $passport->fresh();
+        };
+        $this->fit = $make('calling', 'waiting');      // fit done: owes 1,00,000
+        $this->calling = $make('visa', 'in_process');  // calling done: 2,50,000
+        $this->flown = $make('completed', 'waiting');  // flown: 8,00,000
+        $this->medical = $make('medical', 'pending');  // not fit yet: nothing
+        $this->fitOnly = $make('medical', 'fit');      // fit: 1,00,000
+
+        $this->receipt = fn (array $ids, float $amount, bool $full = false) => $this->postJson('/api/accounts/cash-receipts', [
+            'date' => '2026-12-10', 'party_type' => 'client', 'party_id' => $this->party->id, 'receipt_type' => 'cash',
+            'business_type' => 'recruitment', 'country_code' => 'MY', 'amount' => $amount, 'payment_method' => 'cash',
+            'companies' => [['company_id' => $this->company->id, 'amount' => $amount, 'is_full_payment' => $full, 'passport_ids' => $ids]],
+        ]);
+    });
+
+    it('shows what each passport owes now on the cash receive list', function () {
+        $passports = collect($this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")
+            ->assertOk()->json('data.0.passports'))->keyBy('id');
+
+        expect($passports[$this->fit->id])->toMatchArray(['price' => 800000.0, 'due' => 100000.0, 'due_total' => 800000.0, 'step' => 'Fit', 'can_tick' => true])
+            ->and($passports[$this->calling->id])->toMatchArray(['due' => 250000.0, 'can_tick' => true])
+            ->and($passports[$this->flown->id])->toMatchArray(['due' => 800000.0])
+            ->and($passports[$this->medical->id])->toMatchArray(['due' => 0.0, 'step' => 'Before fit', 'can_tick' => false]);
+    });
+
+    it('receives only what is due now, and no full payment while steps are to come', function () {
+        ($this->receipt)([$this->fit->id], 150000)->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies.0.amount' => 'More than the ticked passports owe (৳ 100,000.00)']);
+        ($this->receipt)([$this->medical->id], 1000)->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies.0.passport_ids' => 'has nothing due now']);
+        ($this->receipt)([$this->calling->id], 250000, true)->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies.0.passport_ids' => 'cannot be paid in full yet']);
+
+        ($this->receipt)([$this->fit->id], 100000)->assertCreated();
+        ($this->receipt)([$this->fit->id], 1000)->assertUnprocessable()
+            ->assertJsonValidationErrors(['companies.0.passport_ids' => 'has nothing due now']);
+        // The flown passport is paid off in full.
+        ($this->receipt)([$this->flown->id], 800000, true)->assertCreated();
+    });
+
+    it('lists the payment report with due now beside the whole due', function () {
+        ($this->receipt)([$this->fit->id], 40000)->assertCreated();
+        Sanctum::actingAs($this->head);
+
+        $report = $this->getJson('/api/payment-report?reference_id='.$this->party->id)->assertOk();
+        $rows = collect($report->json('data.0.companies.0.passports'))->keyBy('id');
+        expect($rows[$this->fit->id])->toMatchArray(['owed_now' => 100000.0, 'due_now' => 60000.0, 'due' => 760000.0, 'step_label' => 'Fit'])
+            ->and($rows[$this->medical->id])->toMatchArray(['owed_now' => 0.0, 'due_now' => 0.0]);
+        // 60,000 + 2,50,000 + 8,00,000 + 1,00,000.
+        expect($report->json('data.0.companies.0.due_now'))->toEqual(1210000)
+            ->and($report->json('summary.due_now'))->toEqual(1210000);
+    });
+
+    it('adds up the passports per step like the agent sheet, paid filling Fit first', function () {
+        ($this->receipt)([$this->fit->id, $this->fitOnly->id], 200000)->assertCreated();
+        ($this->receipt)([$this->calling->id], 150000)->assertCreated();
+        Sanctum::actingAs($this->head);
+
+        $response = $this->getJson('/api/payment-report/steps?country_code=MY')->assertOk();
+        expect($response->json('steps.*.label'))->toBe(['Fit', 'Calling', 'Visa', 'Flight']);
+        $row = $response->json('data.0');
+        expect($row['reference']['name'])->toBe('Bangla Tour and Travels')
+            ->and($row['has_steps'])->toBeTrue()
+            ->and($row['steps']['medical'])->toMatchArray(['qty' => 4, 'rate' => 100000.0, 'total' => 400000.0, 'paid' => 350000.0, 'due' => 50000.0])
+            ->and($row['steps']['calling'])->toMatchArray(['qty' => 2, 'rate' => 150000.0, 'total' => 300000.0, 'paid' => 0.0, 'due' => 300000.0])
+            ->and($row['steps']['visa'])->toMatchArray(['qty' => 1, 'total' => 300000.0])
+            ->and($row['steps']['flight'])->toMatchArray(['qty' => 1, 'rate' => 250000.0, 'total' => 250000.0])
+            ->and($row)->toMatchArray(['total' => 1250000.0, 'paid' => 350000.0, 'waiting' => 350000.0, 'due' => 900000.0, 'ahead' => 0.0]);
+        expect($response->json('totals.due'))->toEqual(900000);
+    });
+
+    it('works out the step report due per passport: one paid more does not pay another', function () {
+        // Both fit passports pay their Fit, then Fit is lowered to 80,000: each is 20,000 ahead.
+        ($this->receipt)([$this->fit->id, $this->fitOnly->id], 200000)->assertCreated();
+        Sanctum::actingAs($this->head);
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id,
+            'steps' => ['medical' => 80000, 'calling' => 150000, 'visa' => 300000],
+        ])->assertOk();
+
+        $row = $this->getJson('/api/payment-report/steps?country_code=MY')->assertOk()->json('data.0');
+        // Owed: 80,000 × 2 + 2,30,000 + 8,00,000; the calling and flown passports still owe all of theirs.
+        expect($row)->toMatchArray(['total' => 1190000.0, 'paid' => 200000.0, 'due' => 1030000.0, 'ahead' => 40000.0])
+            ->and(collect($row['steps'])->sum('due'))->toEqual(1030000)
+            ->and($row['steps']['medical'])->toMatchArray(['total' => 320000.0, 'paid' => 160000.0, 'due' => 160000.0]);
+        // The same as the payment report's due now.
+        expect($this->getJson('/api/payment-report?country_code=MY')->json('summary.due_now'))->toEqual(1030000);
+    });
+
+    it('keeps the step amounts apart from the party rate, for all its companies, within the price, and removable', function () {
+        Sanctum::actingAs($this->head);
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id,
+            'steps' => ['medical' => 500000, 'calling' => 150000, 'visa' => 300000],
+        ])->assertUnprocessable()->assertJsonValidationErrors(['steps' => 'more than the lowest price of this party\'s passports (৳800,000.00)']);
+
+        // The party rate list has no step amounts; the step payments list has them, with Flight's price.
+        expect(collect($this->getJson('/api/payment-report/rates')->json('references'))->first())->not->toHaveKey('steps');
+        $this->getJson('/api/payment-report/step-rates')->assertOk()
+            ->assertJsonPath('data.0.steps', ['medical' => 100000, 'calling' => 150000, 'visa' => 300000])
+            ->assertJsonPath('data.0.price_low', 800000)
+            ->assertJsonPath('data.0.price_high', 800000)
+            ->assertJsonPath('data.0.passports', 5)
+            ->assertJsonMissingPath('data.0.company');
+
+        // The same step payment for another company of the party: a fit passport there owes Fit.
+        $other = Company::factory()->create(['country_code' => 'MY', 'rate' => 600000]);
+        $there = PassportEntry::factory()->create(['reference_id' => $this->party->id, 'company_id' => $other->id, 'country_code' => 'BD']);
+        DB::table('passport_entries')->where('id', $there->id)->update(['current_stage' => 'calling', 'stage_status' => 'waiting']);
+        Sanctum::actingAs($this->staff);
+        $passports = collect($this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")->json('data'))
+            ->flatMap(fn (array $group) => $group['passports'])->keyBy('id');
+        expect($passports[$there->id])->toMatchArray(['price' => 600000.0, 'due' => 100000.0]);
+        Sanctum::actingAs($this->head);
+
+        // Changing the party rate keeps the step amounts.
+        $this->putJson('/api/payment-report/rates/references', [
+            'party_id' => $this->party->id, 'company_id' => $this->company->id, 'rate' => 900000,
+        ])->assertOk();
+        $this->getJson('/api/payment-report/step-rates')->assertJsonPath('data.0.steps.medical', 100000);
+
+        // Removed: the fit passport owes its whole price at once.
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id, 'steps' => null,
+        ])->assertOk();
+        $this->getJson('/api/payment-report/step-rates')->assertJsonCount(0, 'data');
+        Sanctum::actingAs($this->staff);
+        $passports = collect($this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")->json('data'))
+            ->flatMap(fn (array $group) => $group['passports'])->keyBy('id');
+        expect($passports[$this->fit->id]['due'])->toEqual(800000);
+        // Only the accounts head sets them.
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id, 'steps' => null,
+        ])->assertForbidden();
+    });
+});

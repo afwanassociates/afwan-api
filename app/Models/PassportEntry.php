@@ -37,7 +37,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * the serial number (1, 2, 3, …), is given once when the entry is created and never
  * changes or comes back after a delete.
  */
-#[Hidden(['scan_path', 'price', 'price_source'])]
+#[Hidden(['scan_path', 'price', 'price_source', 'return_charge', 'return_step', 'clearance_id'])]
 #[Fillable([
     'passport_name', 'passport_number', 'country_code', 'date_of_birth', 'reference_id', 'company_id',
     'passport_received_date', 'passport_expiry_date', 'father_name', 'mother_name', 'permanent_address',
@@ -79,6 +79,7 @@ class PassportEntry extends Model
             'entry_mode' => EntryMode::class,
             'scan_uploaded_at' => 'datetime',
             'price' => 'decimal:2',
+            'return_charge' => 'decimal:2',
         ];
     }
 

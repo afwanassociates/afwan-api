@@ -105,6 +105,17 @@ beforeEach(function () {
     DB::table('cash_receipt_passports')->insert(['cash_receipt_id' => $receipt->id, 'cash_receipt_line_id' => $lineId, 'passport_entry_id' => $this->passport->id]);
     // The reference's own rate for the company: goes with the companies.
     DB::table('party_company_rates')->insert(['party_id' => $this->passport->reference_id, 'company_id' => $this->passport->company_id, 'rate' => 45000]);
+    DB::table('step_rates')->insert(['party_id' => $this->passport->reference_id, 'fit_amount' => 10000]);
+
+    // Settling passports: a refund's passport (the refund stays), a payment move and a
+    // clearance go with the passports.
+    $partyId = $this->passport->reference_id;
+    $paymentId = DB::table('cash_payments')->insertGetId(['year' => 2026, 'sequence' => 1, 'payment_no' => 'CP-2026-0001', 'date' => '2026-04-02', 'payee_type' => 'client', 'party_id' => $partyId, 'payment_type' => 'refund', 'amount' => 50, 'payment_method' => 'cash']);
+    DB::table('cash_payment_passports')->insert(['cash_payment_id' => $paymentId, 'passport_entry_id' => $this->passport->id, 'amount' => 50]);
+    $clearanceId = DB::table('clearances')->insertGetId(['clearance_no' => 'CL-2026-0001', 'year' => 2026, 'sequence' => 1, 'party_id' => $partyId, 'date' => '2026-04-03']);
+    DB::table('clearance_passports')->insert(['clearance_id' => $clearanceId, 'passport_entry_id' => $this->passport->id, 'kind' => 'returned']);
+    $moveId = DB::table('payment_moves')->insertGetId(['move_no' => 'PM-2026-0001', 'year' => 2026, 'sequence' => 1, 'party_id' => $partyId, 'date' => '2026-04-03', 'amount' => 10]);
+    DB::table('payment_move_lines')->insert(['payment_move_id' => $moveId, 'passport_entry_id' => $this->passport->id, 'amount' => 10]);
 
     // Scan files (fake disk).
     $disk = Storage::disk(PassportScanService::DISK);
@@ -164,11 +175,17 @@ it('prints the KEEP and CLEAR lists with their row counts', function () {
             ['KEEP', 'recruitment_agents', 1],
             // The passport's reference: parties are never cleared.
             ['KEEP', 'parties', 1],
+            ['KEEP', 'step_rates', 1],
             ['KEEP', 'cash_receipts', 1],
             ['KEEP', 'party_transactions', 0],
-            ['KEEP', 'cash_payments', 0],
+            ['KEEP', 'cash_payments', 1],
             ['KEEP', 'cash_transfers', 0],
             ['KEEP', 'cash_settings', 1],
+            ['CLEAR', 'cash_payment_passports', 1],
+            ['CLEAR', 'payment_move_lines', 1],
+            ['CLEAR', 'payment_moves', 1],
+            ['CLEAR', 'clearance_passports', 1],
+            ['CLEAR', 'clearances', 1],
             ['CLEAR', 'cash_receipt_passports', 1],
             ['CLEAR', 'cash_receipt_lines', 1],
             ['CLEAR', 'passport_agent_assignments', 1],
@@ -176,6 +193,7 @@ it('prints the KEEP and CLEAR lists with their row counts', function () {
             ['CLEAR', 'passport_step_records', 2],
             ['CLEAR', 'medical_records', 1],
             ['CLEAR', 'passport_entries', 1],
+            ['CLEAR', 'party_company_rates', 1],
             ['CLEAR', 'companies', 1],
             ['CLEAR', 'files: passport-scans/', 2],
         ])

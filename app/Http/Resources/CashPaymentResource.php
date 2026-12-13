@@ -54,6 +54,14 @@ class CashPaymentResource extends JsonResource
             'mobile_provider_label' => $this->mobile_provider?->label(),
             'mobile_number' => $this->mobile_number,
             'note' => $this->note,
+            // The returned passports a refund pays back.
+            'refund_passports' => $this->whenLoaded('refundPassports', fn () => $this->refundPassports->map(fn ($l) => [
+                'passport_entry_id' => $l->passport_entry_id,
+                'entry_no' => $l->passport?->entry_no,
+                'passport_name' => $l->passport?->passport_name,
+                'passport_number' => $l->passport?->passport_number,
+                'amount' => (float) $l->amount,
+            ])->values()),
             'created_by' => $this->whenLoaded('creator', fn () => $this->creator?->name),
             ...$this->approvalFields($request),
             'created_at' => $this->created_at,

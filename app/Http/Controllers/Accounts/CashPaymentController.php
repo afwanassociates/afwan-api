@@ -71,7 +71,7 @@ class CashPaymentController extends Controller
             ->first();
 
         $payments = $query
-            ->with(['party', 'agent', ...self::PEOPLE])
+            ->with(['party', 'agent', 'refundPassports.passport:id,entry_no,passport_name,passport_number', ...self::PEOPLE])
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->paginate($request->integer('per_page', 15))
@@ -95,7 +95,7 @@ class CashPaymentController extends Controller
     {
         Gate::authorize('view', $cashPayment);
 
-        return new CashPaymentResource($cashPayment->load(['party', 'agent', ...self::PEOPLE]));
+        return new CashPaymentResource($cashPayment->load(['party', 'agent', 'refundPassports.passport:id,entry_no,passport_name,passport_number', ...self::PEOPLE]));
     }
 
     public function store(StoreCashPaymentRequest $request): CashPaymentResource
@@ -104,7 +104,7 @@ class CashPaymentController extends Controller
 
         $payment = $this->payments->create($request->validated(), $request->user());
 
-        return new CashPaymentResource($payment->load(['party', 'agent', ...self::PEOPLE]));
+        return new CashPaymentResource($payment->load(['party', 'agent', 'refundPassports.passport:id,entry_no,passport_name,passport_number', ...self::PEOPLE]));
     }
 
     public function update(StoreCashPaymentRequest $request, CashPayment $cashPayment): CashPaymentResource
@@ -113,7 +113,7 @@ class CashPaymentController extends Controller
 
         $payment = $this->payments->update($cashPayment, $request->validated(), $request->user());
 
-        return new CashPaymentResource($payment->load(['party', 'agent', ...self::PEOPLE]));
+        return new CashPaymentResource($payment->load(['party', 'agent', 'refundPassports.passport:id,entry_no,passport_name,passport_number', ...self::PEOPLE]));
     }
 
     public function destroy(CashPayment $cashPayment): Response

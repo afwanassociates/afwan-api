@@ -148,6 +148,7 @@ describe('company report', function () {
                 'quota' => 10,
                 'total' => 8,
                 'not_started' => 0,
+                'ready_for_medical' => 0,
                 'medical_pending' => 1,
                 // Fit, Calling not done yet (one still at Calling, in process).
                 'medical_fit' => 2,
@@ -164,7 +165,7 @@ describe('company report', function () {
             ])
             ->and($response->json('data.1'))->toMatchArray(['total' => 1, 'medical_pending' => 1, 'in_process' => 1, 'quota' => null, 'balance' => null])
             ->and($response->json('totals'))->toBe([
-                'quota' => 10, 'total' => 9, 'not_started' => 0, 'medical_pending' => 2, 'medical_fit' => 2,
+                'quota' => 10, 'total' => 9, 'not_started' => 0, 'ready_for_medical' => 0, 'medical_pending' => 2, 'medical_fit' => 2,
                 'calling_done' => 1, 'visa_done' => 0, 'bmet_done' => 1, 'flight_done' => 1, 'in_process' => 7, 'returned' => 0,
                 'medical_unfit' => 2, 'balance' => 2,
             ]);
@@ -194,14 +195,14 @@ describe('company report', function () {
         $totals = $this->getJson('/api/reports/companies?per_page=100')->assertOk()->json('totals');
         $stages = PassportEntry::query()->get(['current_stage', 'stage_status']);
 
-        $places = ['not_started', 'medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done', 'returned', 'medical_unfit'];
+        $places = ['not_started', 'ready_for_medical', 'medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done', 'returned', 'medical_unfit'];
         $moving = ['medical_pending', 'medical_fit', 'calling_done', 'visa_done', 'bmet_done', 'flight_done'];
 
         // Each passport in exactly one place; In process = Medical pending to flight done.
         expect($totals['total'])->toBe(PassportEntry::count())
             ->and(collect($places)->sum(fn (string $key) => $totals[$key]))->toBe($totals['total'])
             ->and(collect($moving)->sum(fn (string $key) => $totals[$key]))->toBe($totals['in_process'])
-            ->and($totals['not_started'])->toBe($stages->where('current_stage', 'passport')->count())
+            ->and($totals['not_started'] + $totals['ready_for_medical'])->toBe($stages->where('current_stage', 'passport')->count())
             ->and($totals['flight_done'])->toBe($stages->where('current_stage', 'completed')->count())
             ->and($totals['medical_unfit'])->toBe($stages->where('current_stage', 'medical')->where('stage_status', 'unfit')->count());
     });
@@ -219,11 +220,11 @@ describe('company report', function () {
             ->and($response->headers->get('Content-Type'))->toContain('text/csv')
             // 1 May 2026 in Dhaka (still 30 April in UTC).
             ->and($response->headers->get('Content-Disposition'))->toContain('company-report-01-05-2026.csv')
-            ->and($rows[0])->toBe(['ID', 'Company', 'Country', 'Quota', 'Total', 'Left over (not sent to medical)', 'Medical pending', 'Medical fit (next step not done)', 'Calling / Work Permit done', 'Visa done', 'BMET Clearance done', 'Flight done', 'In process', 'Returned', 'Unfit', 'Balance'])
+            ->and($rows[0])->toBe(['ID', 'Company', 'Country', 'Quota', 'Total', 'Left over (waiting for agent)', 'Ready for medical', 'Medical slip', 'Medical fit (next step not done)', 'Calling / Work Permit done', 'Visa done', 'BMET Clearance done', 'Flight done', 'In process', 'Returned', 'Unfit', 'Balance'])
             ->and($rows)->toHaveCount(4)
-            ->and($rows[1])->toBe([(string) $a->id, '\'=HYPERLINK("x")', 'MY', '10', '8', '0', '1', '2', '1', '0', '1', '1', '6', '0', '2', '2'])
-            ->and($rows[2][15])->toBe('')
-            ->and($rows[3])->toBe(['Total', '', '', '10', '9', '0', '2', '2', '1', '0', '1', '1', '7', '0', '2', '2']);
+            ->and($rows[1])->toBe([(string) $a->id, '\'=HYPERLINK("x")', 'MY', '10', '8', '0', '0', '1', '2', '1', '0', '1', '1', '6', '0', '2', '2'])
+            ->and($rows[2][16])->toBe('')
+            ->and($rows[3])->toBe(['Total', '', '', '10', '9', '0', '0', '2', '2', '1', '0', '1', '1', '7', '0', '2', '2']);
     });
 });
 

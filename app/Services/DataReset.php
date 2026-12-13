@@ -40,25 +40,25 @@ class DataReset
     public const GROUPS = [
         'passports' => [
             'label' => 'Passports & workflow',
-            'description' => 'Passport entries, medical records, every workflow step, passport returns, which passports cash receipts paid for (the receipts stay), the passport price lines on the party ledgers, the recruitment agent assignments and the uploaded passport scans.',
-            'tables' => ['cash_receipt_passports', 'cash_receipt_lines', 'passport_agent_assignments', 'passport_activities', 'passport_step_records', 'medical_records', 'passport_returns', 'passport_entries'],
+            'description' => 'Passport entries, medical records, every workflow step, passport returns, which passports cash receipts and refunds paid for (the receipts and refunds stay), payment moves and clearances, the passport price lines on the party ledgers, the recruitment agent assignments and the uploaded passport scans.',
+            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'cash_receipt_passports', 'cash_receipt_lines', 'passport_agent_assignments', 'passport_activities', 'passport_step_records', 'medical_records', 'passport_returns', 'passport_entries', 'clearances'],
             'scans' => true,
         ],
         'companies' => [
             'label' => 'Companies',
-            'description' => 'Employer companies and the passport rates set for them. Passports must be deleted too.',
+            'description' => 'Employer companies and the passport rates and return charges set for them. Passports must be deleted too.',
             'tables' => ['party_company_rates', 'companies'],
         ],
         // Only the money: parties stay, so passports keep their reference. Also part of "accounts".
         'transactions' => [
             'label' => 'Accounts transactions',
-            'description' => 'Cash receipts (and which passports they paid for), payments and transfers, owner loans and their bills, ledgers, approvals and the cash opening balance, and edit requests. Parties, owners and passports stay.',
-            'tables' => ['cash_receipt_passports', 'cash_receipt_lines', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers'],
+            'description' => 'Cash receipts (and which passports they paid for), payments and transfers, payment moves and clearances, owner loans and their bills, ledgers, approvals and the cash opening balance, and edit requests. Parties, owners and passports stay.',
+            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'clearances', 'cash_receipt_passports', 'cash_receipt_lines', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers'],
         ],
         'accounts' => [
             'label' => 'Accounts',
             'description' => 'Parties (the passports\' references, agencies and persons) and owners, cash receipts, payments and transfers, owner loans and their bill copies, ledgers, approvals, the cash opening balance and the recruitment agents (with their payments).',
-            'tables' => ['entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'parties', 'recruitment_agents'],
+            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'clearances', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'step_rates', 'parties', 'recruitment_agents'],
         ],
     ];
 

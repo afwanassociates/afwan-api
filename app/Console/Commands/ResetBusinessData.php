@@ -57,6 +57,8 @@ class ResetBusinessData extends Command
         'recruitment_agents',
         // Accounts: financial records are never wiped by a passport reset.
         'parties',
+        // A reference's passport step payment (setup of the party, like the party itself).
+        'step_rates',
         'cash_receipts',
         'owner_loan_bills',
         'party_transactions',
@@ -73,6 +75,13 @@ class ResetBusinessData extends Command
      * @var list<string>
      */
     public const CLEAR = [
+        // Settling passports (user, 2026-12-10): refunds' passports (the refunds stay), payment
+        // moves between passports and clearances go with the passports.
+        'cash_payment_passports',
+        'payment_move_lines',
+        'payment_moves',
+        'clearance_passports',
+        'clearances',
         // Which passports cash receipts paid for (the receipts stay).
         'cash_receipt_passports',
         'cash_receipt_lines',
@@ -83,7 +92,7 @@ class ResetBusinessData extends Command
         'medical_records',
         'passport_returns',
         'passport_entries',
-        // References' rates per company go with the companies.
+        // References' rates go with the companies.
         'party_company_rates',
         'companies',
     ];

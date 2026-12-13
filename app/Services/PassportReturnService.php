@@ -7,6 +7,7 @@ use App\Models\PassportEntry;
 use App\Models\PassportReturn;
 use App\Models\User;
 use App\Support\PassportLedger;
+use App\Support\StepCharges;
 use App\Support\Workflow;
 use Illuminate\Support\Facades\DB;
 
@@ -23,6 +24,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PassportReturnService
 {
+    public function __construct(private readonly StepCharges $charges) {}
+
     /**
      * @param  array{return_date: string, receiver_name: string, receiver_phone: string, receiver_id_no?: string|null, remarks?: string|null}  $data
      *
@@ -48,6 +51,8 @@ class PassportReturnService
             $return->returned_by = $actor->id;
             $return->save();
 
+            // What it still costs: the amounts of the steps it had done (App\Support\StepCharges).
+            $this->setCharge($passport, $this->charges->lockFor($locked, $return));
             $this->setCurrent($passport, $return->id);
 
             return $return;
@@ -73,6 +78,7 @@ class PassportReturnService
             $return->undone_by = $actor->id;
             $return->save();
 
+            $this->setCharge($passport, ['return_charge' => null, 'return_step' => null]);
             $this->setCurrent($passport, null);
 
             return $return;
@@ -88,8 +94,21 @@ class PassportReturnService
         PassportEntry::withTrashed()->whereKey($passport->id)->toBase()->update(['current_return_id' => $returnId]);
         $passport->setAttribute('current_return_id', $returnId)->syncOriginalAttribute('current_return_id');
         $passport->unsetRelation('currentReturn');
-        // A returned passport is not owed for; undoing the return puts its price back.
+        // A returned passport owes its return charge; undoing the return puts its price back.
         PassportLedger::sync($passport);
+    }
+
+    /**
+     * The return charge locked on the passport (written like current_return_id).
+     *
+     * @param  array{return_charge: string|null, return_step: string|null}  $values
+     */
+    protected function setCharge(PassportEntry $passport, array $values): void
+    {
+        PassportEntry::withTrashed()->whereKey($passport->id)->toBase()->update($values);
+        foreach ($values as $key => $value) {
+            $passport->setAttribute($key, $value)->syncOriginalAttribute($key);
+        }
     }
 
     /**
