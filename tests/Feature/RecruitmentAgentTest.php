@@ -388,7 +388,7 @@ describe('agent payments', function () {
 
         $payload = [
             'date' => '2026-10-10', 'payee_type' => 'agent', 'recruitment_agent_id' => $agent->id,
-            'payment_type' => 'agent_payment', 'amount' => 5000, 'payment_method' => 'bank',
+            'payment_type' => 'agent_payment', 'amount' => 5000, 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(),
             'bank_name' => 'City Bank', 'bank_branch' => 'Motijheel', 'bank_account_name' => 'Afwan', 'bank_account_number' => '123',
             'note' => 'Part payment for April',
         ];

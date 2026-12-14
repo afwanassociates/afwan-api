@@ -7,6 +7,8 @@ use App\Http\Controllers\Accounts\CashReceiptController;
 use App\Http\Controllers\Accounts\CashTransferController;
 use App\Http\Controllers\Accounts\EditRequestController;
 use App\Http\Controllers\Accounts\ExpenseController;
+use App\Http\Controllers\Accounts\ExpenseTypeController;
+use App\Http\Controllers\Accounts\LastBankDetailsController;
 use App\Http\Controllers\Accounts\OwnerLoanController;
 use App\Http\Controllers\Accounts\PartyController;
 use App\Http\Controllers\Accounts\PartyLedgerController;
@@ -28,12 +30,14 @@ use App\Http\Controllers\Agents\AgentApprovalController;
 use App\Http\Controllers\Agents\AgentAssignmentController;
 use App\Http\Controllers\Agents\AgentChangeController;
 use App\Http\Controllers\Agents\AgentCountsController;
+use App\Http\Controllers\Agents\AgentGroupController;
 use App\Http\Controllers\Agents\AgentPaymentsController;
 use App\Http\Controllers\Agents\AgentReportController;
 use App\Http\Controllers\Agents\AgentUndoController;
 use App\Http\Controllers\Agents\RecruitmentAgentController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Auth\PasswordController;
+use App\Http\Controllers\BankAccounts\CompanyBankAccountController;
 use App\Http\Controllers\DataEntry\CompanyController;
 use App\Http\Controllers\DataEntry\CountryLookupController;
 use App\Http\Controllers\DataEntry\DefaultsController;
@@ -56,6 +60,8 @@ use App\Http\Controllers\DataEntry\StepRecordController;
 use App\Http\Controllers\DataEntry\StepUndoController;
 use App\Http\Controllers\DataEntry\WorkflowConfigController;
 use App\Http\Controllers\DataEntry\WorkflowSummaryController;
+use App\Http\Controllers\MalaysiaAgents\MalaysiaAgentController;
+use App\Http\Controllers\MalaysiaAgents\MalaysiaAgentPaymentsController;
 use App\Http\Controllers\Reports\CompanyReportController;
 use App\Http\Controllers\Reports\ReferenceOptionsController;
 use App\Http\Controllers\Reports\ReferenceReportController;
@@ -191,6 +197,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/passports/{passport}/agent-assignments', [AgentAssignmentController::class, 'index'])->name('passports.agent-assignments.index');
         Route::post('/passports/{passport}/agent-assignments', [AgentAssignmentController::class, 'store'])->name('passports.agent-assignments.store');
         Route::post('/agent-assignments/bulk', [AgentAssignmentController::class, 'bulk'])->name('agent-assignments.bulk');
+        // A group of passports sent together: its medical list (print view).
+        Route::get('/agent-groups', [AgentGroupController::class, 'index'])->name('agent-groups.index');
+        Route::get('/agent-groups/{agentGroup}', [AgentGroupController::class, 'show'])->name('agent-groups.show');
         // Ask to undo the approved agent of the ticked passports (the operations head approves:
         // back to Waiting for Agent).
         Route::post('/agent-undo-requests/bulk', [AgentUndoController::class, 'bulk'])->name('agent-undo-requests.bulk');
@@ -465,6 +474,10 @@ Route::middleware('auth:sanctum')->group(function () {
             // Business types, countries and the default country for the cash receive form.
             Route::get('/receipt-options', ReceiptOptionsController::class)->name('receipt-options');
             Route::apiResource('cash-payments', CashPaymentController::class);
+            // Bank payments and receipts (user, 2026-12-14): our accounts to pick, and the other
+            // side's bank from last time.
+            Route::get('/bank-accounts/lookup', [CompanyBankAccountController::class, 'lookup'])->name('bank-accounts.lookup');
+            Route::get('/last-bank', LastBankDetailsController::class)->name('last-bank');
             Route::apiResource('cash-transfers', CashTransferController::class);
             Route::get('/cash-book', [CashBookController::class, 'index'])->name('cash-book');
             // What the company spent: expense payments and approved owner loan bills (export=csv).
@@ -491,6 +504,38 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/recruitment-agents', [AgentPaymentsController::class, 'index'])->name('recruitment-agents.index');
         Route::get('/recruitment-agents/{recruitmentAgent}', [AgentPaymentsController::class, 'show'])->name('recruitment-agents.show');
     });
+
+    // Malaysia agents (user, 2026-12-13): the list (Malaysia Agents on Settings → Permissions, the
+    // accounts team by default; never deleted, deactivated instead) and what each was paid
+    // (Malaysia Agent Payments, read-only: the admin and the super admin too).
+    Route::prefix('accounts')->name('accounts.')->middleware('permission:accounts.malaysia_agents')->group(function () {
+        Route::apiResource('malaysia-agents', MalaysiaAgentController::class)->only(['index', 'store', 'update']);
+    });
+    Route::prefix('accounts')->name('accounts.')->middleware('permission:accounts.malaysia_agent_payments')->group(function () {
+        Route::get('/malaysia-agent-payments', [MalaysiaAgentPaymentsController::class, 'index'])->name('malaysia-agent-payments.index');
+        Route::get('/malaysia-agent-payments/{malaysiaAgent}', [MalaysiaAgentPaymentsController::class, 'show'])->name('malaysia-agent-payments.show');
+    });
+    // Our bank accounts (user, 2026-12-14): Bank Accounts on Settings → Permissions (the accounts
+    // head by default); never deleted, deactivated instead.
+    Route::prefix('accounts')->name('accounts.')->middleware('permission:accounts.bank_accounts')->group(function () {
+        // Outside bank accounts we dealt with (before the {bank_account} routes).
+        Route::get('/bank-accounts/outside', [CompanyBankAccountController::class, 'outside'])->name('bank-accounts.outside');
+        Route::get('/bank-accounts/outside/{number}/ledger', [CompanyBankAccountController::class, 'outsideLedger'])
+            ->where('number', '[0-9A-Za-z-]+')->name('bank-accounts.outside.ledger');
+        Route::apiResource('bank-accounts', CompanyBankAccountController::class)->only(['index', 'store', 'update']);
+        Route::get('/bank-accounts/{bank_account}/ledger', [CompanyBankAccountController::class, 'ledger'])->name('bank-accounts.ledger');
+    });
+    // What expenses are spent on (user, 2026-12-14): Expense Types on Settings → Permissions (the
+    // accounts head by default); never deleted, deactivated instead.
+    Route::prefix('accounts')->name('accounts.')->middleware('permission:accounts.expense_types')->group(function () {
+        Route::apiResource('expense-types', ExpenseTypeController::class)->only(['index', 'store', 'update']);
+    });
+    // The expense type dropdown (expense payments, owner loan bills, the Expenses filter).
+    Route::get('/accounts/expense-types-lookup', [ExpenseTypeController::class, 'lookup'])
+        ->middleware('permission:accounts.cash,accounts.owner_loans')->name('accounts.expense-types.lookup');
+    // The Malaysia agent dropdown on a cash payment: the accounts team.
+    Route::get('/malaysia-agents/lookup', [MalaysiaAgentController::class, 'lookup'])
+        ->middleware('role:accounts')->name('malaysia-agents.lookup');
 
     // The recruitment agent report (passport counts, no money): every staff role
     // (RecruitmentAgentPolicy "viewReport"). "role" with no arguments: any active user.

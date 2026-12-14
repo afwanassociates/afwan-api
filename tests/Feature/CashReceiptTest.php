@@ -45,7 +45,7 @@ describe('cash receipts', function () {
             ->assertJsonPath('data.bank_name', null)
             ->assertJsonPath('data.created_by', $user->name);
 
-        $this->postJson('/api/accounts/cash-receipts', receiptPayload($party, ['payment_method' => 'bank', 'bank_name' => 'Sonali Bank', 'bank_branch' => 'Motijheel', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '0123 4567 89']))
+        $this->postJson('/api/accounts/cash-receipts', receiptPayload($party, ['payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'Sonali Bank', 'bank_branch' => 'Motijheel', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '0123 4567 89']))
             ->assertCreated()
             ->assertJsonPath('data.receipt_no', 'CR-2026-0002')
             ->assertJsonPath('data.bank_name', 'Sonali Bank')
@@ -87,7 +87,7 @@ describe('cash receipts', function () {
 
         $this->postJson('/api/accounts/cash-receipts', receiptPayload($party, ['payment_method' => 'bank', 'bank_name' => '', 'bank_branch' => null, 'bank_account_name' => ' ', 'bank_account_number' => null]))
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number']);
+            ->assertJsonValidationErrors(['company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number']);
     });
 
     it('takes a loan return from an owner only, naming the loan', function () {
@@ -220,7 +220,7 @@ describe('cash receipts', function () {
         $owner = Party::factory()->owner()->create(['name' => 'Chairman']);
 
         $this->postJson('/api/accounts/cash-receipts', receiptPayload($client, ['date' => '2026-10-01', 'amount' => 100]));
-        $this->postJson('/api/accounts/cash-receipts', receiptPayload($client, ['date' => '2026-10-02', 'amount' => 200, 'payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567']));
+        $this->postJson('/api/accounts/cash-receipts', receiptPayload($client, ['date' => '2026-10-02', 'amount' => 200, 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567']));
         $this->postJson('/api/accounts/cash-receipts', receiptPayload($owner, ['date' => '2026-10-03', 'amount' => 400]));
 
         // Pending receipts are listed but totalled apart.

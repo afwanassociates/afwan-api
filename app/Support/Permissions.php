@@ -31,7 +31,7 @@ class Permissions
         'report.payment' => ['label' => 'Payment Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'accounts_head']],
         'report.companies' => ['label' => 'Company Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.references' => ['label' => 'Reference Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
-        'report.agents' => ['label' => 'Recruitment Agent Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
+        'report.agents' => ['label' => 'Processing Agent Report', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.all_passports' => ['label' => 'All Passports', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'report.returned_passports' => ['label' => 'Returned Passports', 'group' => 'Reports', 'roles' => ['super_admin', 'admin', 'operation_head', 'accounts_head', 'accounts', 'data_entry']],
         'agents.approvals' => ['label' => 'Recruitment Agent Approvals', 'group' => 'Recruitment agents', 'roles' => ['operation_head']],
@@ -77,7 +77,13 @@ class Permissions
         'accounts.cash' => ['label' => 'Cash Management (and Expenses)', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
         'accounts.owner_loans' => ['label' => 'Owner loans', 'group' => 'Accounts', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
         // Agent Payments (read-only ledgers): also the super admin and admin.
-        'accounts.agent_payments' => ['label' => 'Agent Payments', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
+        'accounts.agent_payments' => ['label' => 'Processing Agent Payments', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
+        // Malaysia agents (user, 2026-12-13): the list (the accounts head) and what each was paid
+        // (read-only, like Agent Payments).
+        'accounts.bank_accounts' => ['label' => 'Bank Accounts', 'group' => 'Accounts', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
+        'accounts.expense_types' => ['label' => 'Expense Types', 'group' => 'Accounts', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
+        'accounts.malaysia_agents' => ['label' => 'Malaysia Agents', 'group' => 'Accounts', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],
+        'accounts.malaysia_agent_payments' => ['label' => 'Malaysia Agent Payments', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
         'accounts.approvals' => ['label' => 'Approvals / My entries', 'group' => 'Accounts', 'roles' => ['super_admin', 'admin', 'accounts_head', 'accounts'], 'available' => ['super_admin', 'admin', 'accounts_head', 'accounts']],
         'accounts.prepare' => ['label' => 'Prepare entries (receive, payment, transfer, party lines, loan bills)', 'group' => 'Accounts', 'parent' => 'accounts.cash', 'roles' => self::ACCOUNTS_TEAM, 'available' => self::ACCOUNTS_TEAM],
         'accounts.set_prices' => ['label' => 'Set passport prices (standard and party rates)', 'group' => 'Accounts', 'parent' => 'accounts.party_rates', 'roles' => ['accounts_head'], 'available' => self::ACCOUNTS_TEAM],

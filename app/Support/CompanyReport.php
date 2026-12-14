@@ -50,6 +50,7 @@ class CompanyReport
             'medical_unfit',
             'medical_pending',
             'not_started',
+            'ready_for_medical',
             ...array_map(fn (string $key) => "{$key}_done", $this->workflow->recordStepKeys()),
             'in_process',
             'returned',
@@ -189,6 +190,7 @@ class CompanyReport
      * - medical_fit: past the medical step (a fit medical, even if it has
      *   since expired); medical_unfit and medical_pending: still at medical
      *   (pending means the slip date is in); not_started: no slip date yet;
+     *   ready_for_medical: no slip yet and an approved agent (the Ready for Medical tab);
      * - <step>_done: the stage is past that step (completed counts for all);
      * - in_process: flight not confirmed, not unfit and not returned;
      * - returned: handed back to the owner (still counted in the steps it reached).
@@ -205,6 +207,8 @@ class CompanyReport
             "sum(current_stage = 'medical' and stage_status = 'unfit') as medical_unfit",
             "sum(current_stage = 'medical' and stage_status = 'pending') as medical_pending",
             "sum(current_stage = '".Workflow::PASSPORT."') as not_started",
+            // Ready for medical (user, 2026-12-14): no slip yet, agent approved, not returned.
+            'sum('.$this->places->conditions()['ready_for_medical'].') as ready_for_medical',
         ];
 
         foreach ($steps as $index => $key) {

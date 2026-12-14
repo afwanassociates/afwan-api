@@ -40,8 +40,8 @@ class DataReset
     public const GROUPS = [
         'passports' => [
             'label' => 'Passports & workflow',
-            'description' => 'Passport entries, medical records, every workflow step, passport returns, which passports cash receipts and refunds paid for (the receipts and refunds stay), payment moves and clearances, the passport price lines on the party ledgers, the recruitment agent assignments and the uploaded passport scans.',
-            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'cash_receipt_passports', 'cash_receipt_lines', 'passport_agent_assignments', 'passport_activities', 'passport_step_records', 'medical_records', 'passport_returns', 'passport_entries', 'clearances'],
+            'description' => 'Passport entries, medical records, every workflow step, passport returns, which passports cash receipts and refunds paid for (the receipts and refunds stay), payment moves and clearances, the passport price lines on the party ledgers, the recruitment agent assignments and their groups, and the uploaded passport scans.',
+            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'cash_receipt_passports', 'cash_receipt_lines', 'passport_agent_assignments', 'agent_groups', 'passport_activities', 'passport_step_records', 'medical_records', 'passport_returns', 'passport_entries', 'clearances'],
             'scans' => true,
         ],
         'companies' => [
@@ -57,8 +57,8 @@ class DataReset
         ],
         'accounts' => [
             'label' => 'Accounts',
-            'description' => 'Parties (the passports\' references, agencies and persons) and owners, cash receipts, payments and transfers, owner loans and their bill copies, ledgers, approvals, the cash opening balance and the recruitment agents (with their payments).',
-            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'clearances', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'step_rates', 'parties', 'recruitment_agents'],
+            'description' => 'Parties (the passports\' references, agencies and persons) and owners, cash receipts, payments and transfers, owner loans and their bill copies, ledgers, approvals, the cash opening balance the recruitment agents, the Malaysia agents (with their payments) and our bank accounts.',
+            'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'clearances', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'step_rates', 'parties', 'recruitment_agents', 'malaysia_agents', 'company_bank_accounts'],
         ],
     ];
 

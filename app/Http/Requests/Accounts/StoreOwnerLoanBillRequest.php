@@ -2,11 +2,11 @@
 
 namespace App\Http\Requests\Accounts;
 
-use App\Enums\ExpenseCategory;
+use App\Models\OwnerLoanBill;
 use App\Rules\PassportScanFile;
+use App\Support\ExpenseTypeRule;
 use App\Support\Normalize;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 /**
  * Record or edit a company bill an owner paid with a loan the company gave
@@ -31,7 +31,7 @@ class StoreOwnerLoanBillRequest extends FormRequest
     {
         return [
             'date' => ['required', 'date_format:Y-m-d'],
-            'expense_category' => ['required', Rule::in(ExpenseCategory::values())],
+            'expense_category' => ['required', ExpenseTypeRule::activeOr($this->route('bill') instanceof OwnerLoanBill ? $this->route('bill')->expense_category?->value : null)],
             'purpose' => ['required', 'string', 'max:150'],
             'bill_no' => ['nullable', 'string', 'max:50'],
             'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:'.StorePartyRequest::MAX_AMOUNT],
@@ -48,7 +48,7 @@ class StoreOwnerLoanBillRequest extends FormRequest
         return [
             'date.required' => 'Choose the date of the bill.',
             'expense_category.required' => 'Choose what the bill was for.',
-            'expense_category.in' => 'Choose what the bill was for.',
+            'expense_category.exists' => 'Choose an active expense type.',
             'purpose.required' => 'Enter what the bill was (e.g. October office rent).',
             'amount.required' => 'Enter the bill amount.',
             'amount.gt' => 'The amount must be more than 0.',

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Casts\ExpenseCategoryValue;
 use App\Enums\ApprovalStatus;
 use App\Enums\CashPaymentType;
 use App\Enums\EditRequestStatus;
@@ -10,8 +11,10 @@ use App\Models\CashPayment;
 use App\Models\CashReceipt;
 use App\Models\CashTransfer;
 use App\Models\Company;
+use App\Models\CompanyBankAccount;
 use App\Models\Country;
 use App\Models\EntryEditRequest;
+use App\Models\MalaysiaAgent;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\RecruitmentAgent;
@@ -316,6 +319,10 @@ class EntryEdits
             if (! array_key_exists($key, $entry->getAttributes())) {
                 continue;
             }
+            // A party payment's payee name follows the party (shown as the party's change).
+            if ($key === 'payee_name' && $entry instanceof CashPayment && $entry->party_id !== null && $draft->party_id === $entry->party_id) {
+                continue;
+            }
             $from = $this->display($entry, $key);
             $to = $this->display($draft, $key);
             if ($from !== $to) {
@@ -434,9 +441,12 @@ class EntryEdits
         return match (true) {
             $key === 'party_id' => ($party = Party::query()->find($value)) ? "{$party->name} ({$party->code})" : '—',
             $key === 'recruitment_agent_id' => RecruitmentAgent::query()->find($value)?->label() ?? '—',
+            $key === 'malaysia_agent_id' => MalaysiaAgent::query()->find($value)?->label() ?? '—',
+            $key === 'company_bank_account_id' => CompanyBankAccount::query()->find($value)?->label() ?? '—',
             $key === 'owner_loan_id' => CashPayment::query()->find($value)?->payment_no ?? '—',
             $key === 'country_code' => Country::query()->where('code', $value)->value('name') ?? (string) $value,
             $key === 'amount' => number_format((float) $value, 2),
+            $value instanceof ExpenseCategoryValue => $value->label(),
             $value instanceof BackedEnum => method_exists($value, 'label') ? $value->label() : (string) $value->value,
             $value instanceof CarbonInterface => $value->format('d-m-Y'),
             is_bool($value) => $value ? 'Yes' : 'No',
@@ -449,6 +459,7 @@ class EntryEdits
         return match ($key) {
             'country_code' => 'Country',
             'payment_method' => 'Paid by',
+            'company_bank_account_id' => 'Our bank account',
             'channel' => 'Bank or mobile banking',
             default => ucfirst(str_replace('_', ' ', preg_replace('/_id$/', '', $key))),
         };

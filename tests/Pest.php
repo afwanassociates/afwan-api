@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Company;
+use App\Models\CompanyBankAccount;
 use App\Models\MedicalCenter;
 use App\Models\Party;
 use App\Models\PassportAgentAssignment;
@@ -206,6 +207,7 @@ function fundAccount(float $amount, string $method = 'bank', string $date = '202
         'date' => $date, 'party_type' => 'client', 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
         'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => $method,
+        'company_bank_account_id' => $method === 'bank' ? ourBankAccountId() : null,
         'bank_name' => 'Sonali', 'bank_branch' => 'Motijheel', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567',
         'mobile_provider' => 'bkash', 'mobile_number' => '01712345678',
     ])->assertCreated()->json('data.id');
@@ -254,4 +256,15 @@ function approveAgentFor(PassportEntry|int $passport): PassportAgentAssignment
         ['passport_entry_id' => $id, 'status' => 'approved'],
         ['recruitment_agent_id' => $agent->id, 'assigned_date' => '2026-01-01', 'approved_at' => now()],
     );
+}
+
+/**
+ * One of our bank accounts, for bank payments and receipts (made once per test).
+ */
+function ourBankAccountId(): int
+{
+    return CompanyBankAccount::query()->firstOrCreate(
+        ['account_number' => '1001001001'],
+        ['bank_name' => 'Dutch-Bangla Bank', 'branch' => 'Motijheel', 'account_name' => 'Afwan Associates'],
+    )->id;
 }

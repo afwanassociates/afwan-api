@@ -55,6 +55,12 @@ class ResetBusinessData extends Command
         'medical_centers',
         // Recruitment agents: a list like the medical centres (their payments are accounts).
         'recruitment_agents',
+        // Malaysia agents: the accounts team's list (kept like the recruitment agents).
+        'malaysia_agents',
+        // Our bank accounts (the accounts head's list).
+        'company_bank_accounts',
+        // What expenses are spent on (the accounts head's list).
+        'expense_types',
         // Accounts: financial records are never wiped by a passport reset.
         'parties',
         // A reference's passport step payment (setup of the party, like the party itself).
@@ -86,6 +92,7 @@ class ResetBusinessData extends Command
         'cash_receipt_passports',
         'cash_receipt_lines',
         'passport_agent_assignments',
+        'agent_groups',
         // Who did what on a passport (the history's actions).
         'passport_activities',
         'passport_step_records',

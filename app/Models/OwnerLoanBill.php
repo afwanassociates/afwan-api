@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Enums\ExpenseCategory;
+use App\Casts\AsExpenseCategory;
 use App\Models\Concerns\HasApproval;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -27,7 +27,7 @@ class OwnerLoanBill extends Model
     {
         return [
             'date' => 'date:Y-m-d',
-            'expense_category' => ExpenseCategory::class,
+            'expense_category' => AsExpenseCategory::class,
             'amount' => 'decimal:2',
             'copy_size' => 'integer',
         ];

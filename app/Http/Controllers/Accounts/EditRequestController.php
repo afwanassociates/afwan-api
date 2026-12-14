@@ -34,7 +34,8 @@ class EditRequestController extends Controller
     /** The Approvals page tab => the request statuses it lists. */
     private const STAGES = [
         'requests' => [EditRequestStatus::Requested, EditRequestStatus::Granted],
-        'approval' => [EditRequestStatus::Submitted],
+        // Approved edits stay listed under the waiting ones (user, 2026-12-13).
+        'approval' => [EditRequestStatus::Submitted, EditRequestStatus::Approved],
     ];
 
     public function __construct(private readonly EntryEdits $edits) {}
@@ -42,7 +43,7 @@ class EditRequestController extends Controller
     /**
      * GET /edit-requests?stage=requests|approval — open requests, oldest first: the ones
      * waiting for the super admin's yes and the allowed ones not edited yet, or the edited
-     * drafts waiting for approval.
+     * drafts waiting for approval, then the approved edits (newest first) with what they changed.
      */
     public function index(Request $request): JsonResponse
     {
@@ -51,11 +52,16 @@ class EditRequestController extends Controller
 
         $requests = EntryEditRequest::query()
             ->whereIn('status', $statuses)
-            ->with(['requester:id,name', 'granter:id,name', 'submitter:id,name'])
+            // Approved cancels are on the Cancelled entries tab, not here.
+            ->when(($filters['stage'] ?? 'requests') === 'approval', fn ($q) => $q->where('kind', EntryEditRequest::KIND_EDIT))
+            ->with(['requester:id,name', 'granter:id,name', 'submitter:id,name', 'decider:id,name'])
             ->with(['entry' => fn (MorphTo $morph) => $morph->morphWith([
                 CashReceipt::class => ['party', 'ownerLoan:id,payment_no'],
                 CashPayment::class => ['party'],
             ])])
+            // Waiting first (oldest first), then the approved ones (newest first).
+            ->orderByRaw('CASE WHEN status = ? THEN 1 ELSE 0 END', [EditRequestStatus::Approved->value])
+            ->orderByRaw('CASE WHEN status = ? THEN decided_at END DESC', [EditRequestStatus::Approved->value])
             ->orderBy('id')
             ->limit(500)
             ->get();
@@ -219,6 +225,8 @@ class EditRequestController extends Controller
             'submitted_at' => $request->submitted_at?->toIso8601String(),
             'return_reason' => $request->return_reason,
             'decline_reason' => $request->decline_reason,
+            'decided_by' => $request->decider?->name,
+            'decided_at' => $request->decided_at?->toIso8601String(),
             'entry' => [
                 ...ApprovalQueue::describe($type, $entry),
                 'id' => $entry->id,
@@ -226,9 +234,12 @@ class EditRequestController extends Controller
                 'amount' => (float) $entry->amount,
                 'note' => $entry->note,
             ],
-            'changes' => $request->status === EditRequestStatus::Submitted
-                ? $this->edits->differences($entry, $request->changes ?? [])
-                : [],
+            'changes' => match ($request->status) {
+                EditRequestStatus::Submitted => $this->edits->differences($entry, $request->changes ?? []),
+                // What the approved edit changed, as saved when it was approved.
+                EditRequestStatus::Approved => $request->applied_changes ?? [],
+                default => [],
+            },
             'can' => [
                 'grant' => $superAdmin && ! $cancel && $request->status === EditRequestStatus::Requested,
                 'decline' => $superAdmin && $request->isOpen(),

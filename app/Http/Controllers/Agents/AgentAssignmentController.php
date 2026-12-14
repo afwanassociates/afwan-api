@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Agents\AssignAgentRequest;
 use App\Http\Requests\Agents\BulkAssignAgentRequest;
 use App\Http\Resources\AgentAssignmentResource;
+use App\Models\AgentGroup;
 use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
 use App\Services\AgentAssignmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
@@ -63,20 +65,36 @@ class AgentAssignmentController extends Controller
             'passport_name' => $passports->get($id)?->passport_name,
         ];
 
+        $assignmentIds = [];
         $result = $this->service->bulk(
             $passports->keys()->all(),
-            function (int $id) use ($passports, $data, $user, $describe) {
+            function (int $id) use ($passports, $data, $user, $describe, &$assignmentIds) {
                 $passport = $passports->get($id);
                 if (! $user->can('assign', [PassportAgentAssignment::class, $passport])) {
                     throw ValidationException::withMessages(['passport' => 'You are not allowed to assign an agent to this passport.']);
                 }
-                $this->service->assign($passport, $data, $user, firstOnly: true);
+                $assignmentIds[] = $this->service->assign($passport, $data, $user, firstOnly: true)->id;
 
                 return $describe($id);
             },
             $describe,
         );
 
-        return response()->json(['data' => $result]);
+        // The passports sent together become one numbered group with a medical list to print
+        // (user, 2026-12-13). Skipped passports are not in it.
+        $group = null;
+        if ($assignmentIds !== []) {
+            $group = DB::transaction(function () use ($data, $user, $assignmentIds) {
+                $group = AgentGroup::start((int) $data['recruitment_agent_id'], $data['assigned_date'], $user->id);
+                PassportAgentAssignment::query()->whereIn('id', $assignmentIds)->update(['agent_group_id' => $group->id]);
+
+                return $group;
+            });
+        }
+
+        return response()->json(['data' => [
+            ...$result,
+            'group' => $group ? ['id' => $group->id, 'group_no' => $group->group_no, 'name' => $group->name] : null,
+        ]]);
     }
 }

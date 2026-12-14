@@ -22,6 +22,7 @@ function receipt(Party $party, float $amount, string $date, string $method = 'ca
         'date' => $date, 'party_type' => $party->type->value, 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
         'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => $method,
+        'company_bank_account_id' => $method === 'bank' ? ourBankAccountId() : null,
         'bank_name' => 'Sonali', 'bank_branch' => 'Motijheel', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567',
         'mobile_provider' => 'bkash', 'mobile_number' => '01712345678',
     ]);
@@ -348,7 +349,7 @@ describe('cash book', function () {
         approveAllAccountsEntries();
         $this->postJson('/api/accounts/cash-payments', [
             'date' => '2026-10-03', 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense',
-            'expense_category' => 'office_rent', 'purpose' => 'October rent', 'amount' => 3000, 'payment_method' => 'bank',
+            'expense_category' => 'office_rent', 'purpose' => 'October rent', 'amount' => 3000, 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(),
             'bank_name' => 'Sonali', 'bank_branch' => 'Motijheel', 'bank_account_name' => 'Landlord', 'bank_account_number' => '999',
         ])->assertCreated();
         transfer('withdrawal', 500, '2026-10-04')->assertCreated();

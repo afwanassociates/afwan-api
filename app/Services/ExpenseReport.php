@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Enums\ApprovalStatus;
 use App\Enums\CashPaymentType;
-use App\Enums\ExpenseCategory;
 use App\Enums\PaymentMethod;
+use App\Models\ExpenseType;
 use App\Support\Like;
 use App\Support\LocalDate;
 use Illuminate\Database\Query\Builder;
@@ -72,7 +72,7 @@ class ExpenseReport
             ->get()
             ->map(fn (object $row) => [
                 'category' => $row->expense_category,
-                'label' => ExpenseCategory::from($row->expense_category)->label(),
+                'label' => ExpenseType::labelFor($row->expense_category),
                 'count' => (int) $row->count,
                 'amount' => round((float) $row->amount, 2),
             ])
@@ -116,7 +116,7 @@ class ExpenseReport
             'source_label' => $isLoan ? 'Owner loan '.$row->reference : 'Paid directly',
             'date' => $row->date,
             'expense_category' => $row->expense_category,
-            'expense_category_label' => ExpenseCategory::from($row->expense_category)->label(),
+            'expense_category_label' => ExpenseType::labelFor($row->expense_category),
             'purpose' => $row->purpose,
             'bill_no' => $row->bill_no,
             'paid_to' => $row->paid_to,

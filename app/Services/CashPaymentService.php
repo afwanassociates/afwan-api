@@ -7,6 +7,8 @@ use App\Enums\CashPaymentType;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
 use App\Models\CashPayment;
+use App\Models\MalaysiaAgent;
+use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\RecruitmentAgent;
 use App\Models\User;
@@ -103,14 +105,20 @@ class CashPaymentService
         $isAgent = $data['payee_type'] === PayeeType::Agent->value;
         // An agent payment keeps the agent's name as it was (cash book, approvals).
         $agent = $isAgent ? RecruitmentAgent::query()->findOrFail($data['recruitment_agent_id']) : null;
+        $isMalaysiaAgent = $data['payee_type'] === PayeeType::MalaysiaAgent->value;
+        $malaysiaAgent = $isMalaysiaAgent ? MalaysiaAgent::query()->findOrFail($data['malaysia_agent_id']) : null;
+        // A party / owner payment keeps the party's standard name too (user, 2026-12-14).
+        $party = $isOther || $isAgent || $isMalaysiaAgent ? null : Party::query()->find($data['party_id']);
 
         return [
             'date' => $data['date'],
             'payee_type' => $data['payee_type'],
             // A party/owner payee is the party record; another payee is typed.
-            'party_id' => $isOther || $isAgent ? null : $data['party_id'],
+            'party_id' => $isOther || $isAgent || $isMalaysiaAgent ? null : $data['party_id'],
             'recruitment_agent_id' => $agent?->id,
-            'payee_name' => $isOther ? $data['payee_name'] : $agent?->label(),
+            'malaysia_agent_id' => $malaysiaAgent?->id,
+            // The payee's standard name, "Name (CODE)", as it was then; typed for another payee.
+            'payee_name' => $isOther ? $data['payee_name'] : ($agent ?? $malaysiaAgent ?? $party)?->label(),
             'payment_type' => $data['payment_type'],
             // Category and bill number describe an expense (another payee) only.
             'expense_category' => $isOther ? $data['expense_category'] : null,
@@ -118,6 +126,8 @@ class CashPaymentService
             'bill_no' => $isOther ? ($data['bill_no'] ?? null) : null,
             'amount' => $data['amount'],
             'payment_method' => $data['payment_method'],
+            // Our account the money left from, and the receiver's bank (user, 2026-12-14).
+            'company_bank_account_id' => $isBank ? ($data['company_bank_account_id'] ?? null) : null,
             'bank_name' => $isBank ? $data['bank_name'] : null,
             'bank_branch' => $isBank ? $data['bank_branch'] : null,
             'bank_account_name' => $isBank ? $data['bank_account_name'] : null,

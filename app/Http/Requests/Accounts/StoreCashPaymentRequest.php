@@ -3,12 +3,13 @@
 namespace App\Http\Requests\Accounts;
 
 use App\Enums\CashPaymentType;
-use App\Enums\ExpenseCategory;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
+use App\Http\Requests\Accounts\Concerns\ValidatesCompanyBankAccount;
 use App\Http\Requests\Accounts\Concerns\ValidatesMobileBanking;
 use App\Models\CashPayment;
 use App\Models\PassportEntry;
+use App\Support\ExpenseTypeRule;
 use App\Support\Normalize;
 use App\Support\PassportMoney;
 use Illuminate\Foundation\Http\FormRequest;
@@ -24,7 +25,7 @@ use Illuminate\Validation\Validator;
  */
 class StoreCashPaymentRequest extends FormRequest
 {
-    use ValidatesMobileBanking;
+    use ValidatesCompanyBankAccount, ValidatesMobileBanking;
 
     protected function prepareForValidation(): void
     {
@@ -49,12 +50,14 @@ class StoreCashPaymentRequest extends FormRequest
         $isOther = $payee === PayeeType::Other;
         $isAgent = $payee === PayeeType::Agent;
         $currentAgentId = $this->payment()?->recruitment_agent_id;
+        $isMalaysiaAgent = $payee === PayeeType::MalaysiaAgent;
+        $currentMalaysiaAgentId = $this->payment()?->malaysia_agent_id;
         $allowedTypes = $payee ? array_map(fn (CashPaymentType $t) => $t->value, $payee->paymentTypes()) : CashPaymentType::values();
 
         return [
             'date' => ['required', 'date_format:Y-m-d'],
             'payee_type' => ['required', Rule::in(PayeeType::values())],
-            'party_id' => $isOther || $isAgent ? ['nullable'] : [
+            'party_id' => $isOther || $isAgent || $isMalaysiaAgent ? ['nullable'] : [
                 'required',
                 'integer',
                 Rule::exists('parties', 'id')->where(function ($query) use ($payee, $currentPartyId) {
@@ -71,13 +74,20 @@ class StoreCashPaymentRequest extends FormRequest
                     ->where(fn ($q) => $q->where('is_active', true)
                         ->when($currentAgentId, fn ($q, $id) => $q->orWhere('id', $id)))),
             ] : ['nullable'],
+            // An active Malaysia agent (when editing, the payment's current agent stays valid).
+            'malaysia_agent_id' => $isMalaysiaAgent ? [
+                'required',
+                'integer',
+                Rule::exists('malaysia_agents', 'id')->where(fn ($q) => $q->where('is_active', true)
+                    ->when($currentMalaysiaAgentId, fn ($q, $id) => $q->orWhere('id', $id))),
+            ] : ['nullable'],
             'payee_name' => $isOther ? ['required', 'string', 'max:150'] : ['nullable'],
             'payment_type' => [
                 'required',
                 Rule::in($allowedTypes),
             ],
             'purpose' => [$isOther ? 'required' : 'nullable', 'string', 'max:150'],
-            'expense_category' => $isOther ? ['required', Rule::in(ExpenseCategory::values())] : ['nullable'],
+            'expense_category' => $isOther ? ['required', ExpenseTypeRule::activeOr($this->payment()?->expense_category?->value)] : ['nullable'],
             'bill_no' => ['nullable', 'string', 'max:50'],
             'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:'.StorePartyRequest::MAX_AMOUNT],
             'payment_method' => ['required', Rule::in(PaymentMethod::values())],
@@ -85,6 +95,7 @@ class StoreCashPaymentRequest extends FormRequest
             'bank_branch' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
             'bank_account_name' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
             'bank_account_number' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:30', 'regex:/^[0-9A-Za-z-]+$/'],
+            ...$this->companyBankAccountRules($this->payment()?->company_bank_account_id),
             ...$this->mobileBankingRules(),
             'note' => ['nullable', 'string', 'max:500'],
             // A refund to a party may name the passports it pays back (user, 2026-12-10).
@@ -154,10 +165,12 @@ class StoreCashPaymentRequest extends FormRequest
             'party_id.required' => 'Choose who the money is paid to.',
             'recruitment_agent_id.required' => 'Choose the recruitment agent.',
             'recruitment_agent_id.exists' => 'Choose an active partner recruitment agent (the Own agent is never paid).',
+            'malaysia_agent_id.required' => 'Choose the Malaysia agent.',
+            'malaysia_agent_id.exists' => 'Choose an active Malaysia agent.',
             'party_id.exists' => 'Choose an active '.($payee === PayeeType::Owner ? 'owner' : 'party').'.',
             'payee_name.required' => 'Enter the name of who you paid.',
             'expense_category.required' => 'Choose what the money was spent on.',
-            'expense_category.in' => 'Choose what the money was spent on.',
+            'expense_category.exists' => 'Choose an active expense type.',
             'payment_type.required' => 'Choose what the payment is for.',
             'payment_type.in' => $allowed !== ''
                 ? 'A payment to this payee can only be '.(preg_match('/^[aeiou]/', $allowed) ? 'an' : 'a')." {$allowed}."
@@ -170,6 +183,7 @@ class StoreCashPaymentRequest extends FormRequest
             'bank_account_name.required_if' => 'Enter the bank account name.',
             'bank_account_number.required_if' => 'Enter the bank account number.',
             'bank_account_number.regex' => 'Use only digits, letters and dashes.',
+            ...$this->companyBankAccountMessages('was paid from'),
             ...$this->mobileBankingMessages(),
         ];
     }

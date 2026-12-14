@@ -10,6 +10,7 @@ use App\Models\MedicalCenter;
 use App\Models\MedicalRecord;
 use App\Models\Party;
 use App\Models\PassportActivity;
+use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
 use App\Models\PassportReturn;
 use App\Models\PassportStepRecord;
@@ -96,6 +97,10 @@ beforeEach(function () {
 
     // The passport's recruitment agent: the assignment goes, the agent (a lookup list) stays.
     approveAgentFor($this->passport);
+    // Its group (the passports sent together): cleared with the assignments.
+    $assignment = PassportAgentAssignment::query()->where('passport_entry_id', $this->passport->id)->first();
+    $groupId = DB::table('agent_groups')->insertGetId(['name' => 'Test_Group_1', 'group_no' => 1, 'recruitment_agent_id' => $assignment->recruitment_agent_id, 'assigned_date' => '2026-04-01']);
+    $assignment->forceFill(['agent_group_id' => $groupId])->save();
     // Who did what on the passport (history actions) goes with it.
     PassportActivity::record($this->passport, 'medical', 'entry_mode', 'Marked Online', [], $dataEntry);
 
@@ -173,6 +178,9 @@ it('prints the KEEP and CLEAR lists with their row counts', function () {
             ['KEEP', 'app_settings', AppSetting::query()->count()],
             ['KEEP', 'medical_centers', MedicalCenter::query()->count()],
             ['KEEP', 'recruitment_agents', 1],
+            ['KEEP', 'malaysia_agents', 0],
+            ['KEEP', 'company_bank_accounts', 0],
+            ['KEEP', 'expense_types', 11],
             // The passport's reference: parties are never cleared.
             ['KEEP', 'parties', 1],
             ['KEEP', 'step_rates', 1],
@@ -189,6 +197,7 @@ it('prints the KEEP and CLEAR lists with their row counts', function () {
             ['CLEAR', 'cash_receipt_passports', 1],
             ['CLEAR', 'cash_receipt_lines', 1],
             ['CLEAR', 'passport_agent_assignments', 1],
+            ['CLEAR', 'agent_groups', 1],
             ['CLEAR', 'passport_activities', 1],
             ['CLEAR', 'passport_step_records', 2],
             ['CLEAR', 'medical_records', 1],

@@ -49,6 +49,7 @@ class CashReceiptResource extends JsonResource
             'amount' => (float) $this->amount,
             'payment_method' => $this->payment_method->value,
             'payment_method_label' => $this->payment_method->label(),
+            'company_bank_account' => $this->whenLoaded('companyBankAccount', fn () => $this->companyBankAccount?->summary()),
             'bank_name' => $this->bank_name,
             'bank_branch' => $this->bank_branch,
             'bank_account_name' => $this->bank_account_name,

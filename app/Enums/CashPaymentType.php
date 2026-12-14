@@ -14,6 +14,8 @@ enum CashPaymentType: string
     case Expense = 'expense';
     // A part payment to a recruitment agent (no ledger line, no passports).
     case AgentPayment = 'agent_payment';
+    // A part payment to a Malaysia agent (no ledger line, no passports).
+    case MalaysiaAgentPayment = 'malaysia_agent_payment';
 
     public function label(): string
     {
@@ -22,6 +24,7 @@ enum CashPaymentType: string
             self::OwnerLoan => 'Owner loan',
             self::Expense => 'Expense',
             self::AgentPayment => 'Agent payment',
+            self::MalaysiaAgentPayment => 'Malaysia Agent payment',
         };
     }
 
@@ -33,7 +36,7 @@ enum CashPaymentType: string
         return match ($this) {
             self::Refund => PartyTransactionType::Refund,
             self::OwnerLoan => PartyTransactionType::OwnerLoan,
-            self::Expense, self::AgentPayment => null,
+            self::Expense, self::AgentPayment, self::MalaysiaAgentPayment => null,
         };
     }
 

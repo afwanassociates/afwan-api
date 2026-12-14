@@ -2,8 +2,8 @@
 
 namespace App\Models;
 
+use App\Casts\AsExpenseCategory;
 use App\Enums\CashPaymentType;
-use App\Enums\ExpenseCategory;
 use App\Enums\MobileBankingProvider;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * purpose). Write through App\Services\CashPaymentService, which keeps the
  * ledger line in step and the cash in hand from going negative.
  */
-#[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'note'])]
+#[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'malaysia_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'note'])]
 class CashPayment extends Model
 {
     use HasApproval, HasEditRequests;
@@ -40,7 +40,7 @@ class CashPayment extends Model
             'amount' => 'decimal:2',
             'payment_method' => PaymentMethod::class,
             'mobile_provider' => MobileBankingProvider::class,
-            'expense_category' => ExpenseCategory::class,
+            'expense_category' => AsExpenseCategory::class,
         ];
     }
 
@@ -68,6 +68,16 @@ class CashPayment extends Model
     public function agent(): BelongsTo
     {
         return $this->belongsTo(RecruitmentAgent::class, 'recruitment_agent_id');
+    }
+
+    /**
+     * The Malaysia agent paid (payee_type malaysia_agent).
+     *
+     * @return BelongsTo<MalaysiaAgent, $this>
+     */
+    public function malaysiaAgent(): BelongsTo
+    {
+        return $this->belongsTo(MalaysiaAgent::class);
     }
 
     /**
@@ -127,5 +137,15 @@ class CashPayment extends Model
     public function refundPassports(): HasMany
     {
         return $this->hasMany(CashPaymentPassport::class);
+    }
+
+    /**
+     * Our bank account the money left from (a payment) or came into (a receipt).
+     *
+     * @return BelongsTo<CompanyBankAccount, $this>
+     */
+    public function companyBankAccount(): BelongsTo
+    {
+        return $this->belongsTo(CompanyBankAccount::class);
     }
 }

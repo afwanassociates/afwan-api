@@ -85,7 +85,7 @@ class CashBookController extends Controller
     /**
      * Approved payments up to the day by what they were for (they add up to total_paid).
      *
-     * @return array{expenses: float, refunds: float, owner_loans: float, agent_payments: float}
+     * @return array{expenses: float, refunds: float, owner_loans: float, agent_payments: float, malaysia_agent_payments: float}
      */
     private function paidBreakdown(string $date): array
     {
@@ -103,6 +103,8 @@ class CashBookController extends Controller
             'owner_loans' => $sum(CashPaymentType::OwnerLoan),
             // Part payments to recruitment agents.
             'agent_payments' => $sum(CashPaymentType::AgentPayment),
+            // Part payments to Malaysia agents.
+            'malaysia_agent_payments' => $sum(CashPaymentType::MalaysiaAgentPayment),
         ];
     }
 

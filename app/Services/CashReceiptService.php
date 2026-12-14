@@ -127,7 +127,9 @@ class CashReceiptService
             'country_code' => $business === BusinessType::Recruitment->value ? $data['country_code'] : null,
             'amount' => $data['amount'],
             'payment_method' => $data['payment_method'],
-            // Bank details only mean something for a bank deposit.
+            // Bank details only mean something for a bank deposit: our account the money came
+            // into, and the sender's bank (user, 2026-12-14).
+            'company_bank_account_id' => $isBank ? ($data['company_bank_account_id'] ?? null) : null,
             'bank_name' => $isBank ? $data['bank_name'] : null,
             'bank_branch' => $isBank ? $data['bank_branch'] : null,
             'bank_account_name' => $isBank ? $data['bank_account_name'] : null,

@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The recruitment agents page (the operations head) and the agent dropdown (the
@@ -90,7 +91,7 @@ class RecruitmentAgentController extends Controller
             if ($request->boolean('is_own')) {
                 // Two at once must not both become the Own agent.
                 if (RecruitmentAgent::query()->where('is_own', true)->lockForUpdate()->exists()) {
-                    throw \Illuminate\Validation\ValidationException::withMessages(['is_own' => 'The Own agent (our company) already exists.']);
+                    throw ValidationException::withMessages(['is_own' => 'The Own agent (our company) already exists.']);
                 }
                 $agent->is_own = true;
             }

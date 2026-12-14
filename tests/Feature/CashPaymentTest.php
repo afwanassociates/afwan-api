@@ -83,6 +83,18 @@ describe('cash payments', function () {
         'party refund' => ['client', 'refund'],
     ]);
 
+    it("stores a party payee's standard name, Name (CODE), on a new payment", function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(5000);
+        $owner = Party::factory()->owner()->create(['name' => 'Chairman']);
+
+        $id = $this->postJson('/api/accounts/cash-payments', paymentPayload([
+            'payee_type' => 'owner', 'party_id' => $owner->id, 'payment_type' => 'owner_loan', 'payee_name' => 'ignored',
+        ]))->assertCreated()->json('data.id');
+
+        expect(CashPayment::find($id)->payee_name)->toBe("Chairman ({$owner->code})");
+    });
+
     it('only allows the payment types of the payee', function () {
         Sanctum::actingAs(User::factory()->accounts()->create());
         $client = Party::factory()->create();
@@ -106,7 +118,7 @@ describe('cash payments', function () {
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['payee_name' => '', 'purpose' => '']))
             ->assertUnprocessable()->assertJsonValidationErrors(['payee_name', 'purpose']);
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['payment_method' => 'bank']))
-            ->assertUnprocessable()->assertJsonValidationErrors(['bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number']);
+            ->assertUnprocessable()->assertJsonValidationErrors(['company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number']);
     });
 
     it('pays by mobile banking to any payee, leaving cash in hand alone', function (string $payeeType, string $paymentType) {
@@ -197,7 +209,7 @@ describe('cash payments', function () {
         expect(CashPayment::count())->toBe(0);
 
         // Paid from a bank or by mobile banking, it never comes out of cash in hand.
-        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 500, 'payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567']))
+        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 500, 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567']))
             ->assertCreated()
             ->assertJsonPath('data.bank_name', 'DBBL');
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 500, 'payment_method' => 'mobile_banking', 'mobile_provider' => 'bkash', 'mobile_number' => '01712345678']))
@@ -211,7 +223,7 @@ describe('cash payments', function () {
         receiveCash(5000);
         fundAccount(400);
         fundAccount(300, 'mobile_banking');
-        $bank = ['payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567'];
+        $bank = ['payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567'];
         $mobile = ['payment_method' => 'mobile_banking', 'mobile_provider' => 'bkash', 'mobile_number' => '01712345678'];
 
         // Plenty of cash in hand does not pay a bank or wallet payment.
@@ -247,7 +259,7 @@ describe('cash payments', function () {
         // A cash payment and money into the bank are fine; a bank payment that goes lower is not.
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 100]))->assertCreated();
         fundAccount(200, 'bank', '2026-10-11');
-        $bank = ['payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567'];
+        $bank = ['payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567'];
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 100, 'date' => '2026-10-12', ...$bank]))
             ->assertCreated();
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 201, 'date' => '2026-10-12', ...$bank]))
@@ -294,7 +306,7 @@ describe('cash payments', function () {
 
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 100]));
         $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 200, 'payee_type' => 'client', 'party_id' => $client->id, 'payment_type' => 'refund', 'purpose' => null]));
-        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 400, 'payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567']));
+        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 400, 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan Associates', 'bank_account_number' => '1234567']));
         approveAllAccountsEntries();
 
         $this->getJson('/api/accounts/cash-payments')

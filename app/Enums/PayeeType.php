@@ -13,6 +13,8 @@ enum PayeeType: string
     case Other = 'other';
     // A recruitment agent (App\Models\RecruitmentAgent): the company pays agents, never the other way.
     case Agent = 'agent';
+    // A Malaysia agent (App\Models\MalaysiaAgent): the company pays them, part payments only.
+    case MalaysiaAgent = 'malaysia_agent';
 
     public function label(): string
     {
@@ -21,6 +23,7 @@ enum PayeeType: string
             self::Owner => 'Owner',
             self::Other => 'Other',
             self::Agent => 'Recruitment Agent',
+            self::MalaysiaAgent => 'Malaysia Agent',
         };
     }
 
@@ -32,7 +35,7 @@ enum PayeeType: string
         return match ($this) {
             self::Client => PartyType::Client,
             self::Owner => PartyType::Owner,
-            self::Other, self::Agent => null,
+            self::Other, self::Agent, self::MalaysiaAgent => null,
         };
     }
 
@@ -50,6 +53,7 @@ enum PayeeType: string
             self::Owner => [CashPaymentType::OwnerLoan],
             self::Other => [CashPaymentType::Expense],
             self::Agent => [CashPaymentType::AgentPayment],
+            self::MalaysiaAgent => [CashPaymentType::MalaysiaAgentPayment],
         };
     }
 

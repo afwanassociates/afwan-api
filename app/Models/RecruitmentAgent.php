@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\Normalize;
+use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
@@ -119,7 +120,7 @@ class RecruitmentAgent extends Model
             ->where(fn (Builder $q) => $q->current()->orWhere('status', 'pending'))
             ->whereHas('passportEntry', fn (Builder $q) => $q
                 ->notReturned()
-                ->where('current_stage', '<>', \App\Support\Workflow::COMPLETED))
+                ->where('current_stage', '<>', Workflow::COMPLETED))
             ->distinct()
             ->count('passport_entry_id');
     }

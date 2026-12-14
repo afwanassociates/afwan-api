@@ -82,6 +82,14 @@ class Party extends Model
     }
 
     /**
+     * The standard name: "Karim Traders (PT-0007)", like the agents' label().
+     */
+    public function label(): string
+    {
+        return "{$this->name} ({$this->code})";
+    }
+
+    /**
      * Give a new party the next number of its type. Save inside a transaction:
      * the lock makes two parties saved at once get different numbers.
      */

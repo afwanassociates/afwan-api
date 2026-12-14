@@ -6,6 +6,7 @@ use App\Enums\BusinessType;
 use App\Enums\CashReceiptType;
 use App\Enums\PartyType;
 use App\Enums\PaymentMethod;
+use App\Http\Requests\Accounts\Concerns\ValidatesCompanyBankAccount;
 use App\Http\Requests\Accounts\Concerns\ValidatesMobileBanking;
 use App\Models\CashReceipt;
 use App\Models\PassportEntry;
@@ -37,7 +38,7 @@ use Illuminate\Validation\Validator;
  */
 class StoreCashReceiptRequest extends FormRequest
 {
-    use ValidatesMobileBanking;
+    use ValidatesCompanyBankAccount, ValidatesMobileBanking;
 
     protected function prepareForValidation(): void
     {
@@ -111,6 +112,7 @@ class StoreCashReceiptRequest extends FormRequest
             'bank_branch' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
             'bank_account_name' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
             'bank_account_number' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:30', 'regex:/^[0-9A-Za-z-]+$/'],
+            ...$this->companyBankAccountRules($this->receipt()?->company_bank_account_id),
             ...$this->mobileBankingRules(),
             'note' => ['nullable', 'string', 'max:500'],
             'companies' => $this->takesPassports() ? ['nullable', 'array', 'max:100'] : ['prohibited'],
@@ -261,6 +263,7 @@ class StoreCashReceiptRequest extends FormRequest
             'bank_account_name.required_if' => 'Enter the bank account name.',
             'bank_account_number.required_if' => 'Enter the bank account number.',
             'bank_account_number.regex' => 'Use only digits, letters and dashes.',
+            ...$this->companyBankAccountMessages('came into'),
             ...$this->mobileBankingMessages(),
             'companies.prohibited' => 'Only a party\'s recruitment cash pays for passports.',
             'companies.*.company_id.distinct' => 'Each company only once.',

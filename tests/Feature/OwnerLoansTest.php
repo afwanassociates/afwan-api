@@ -112,7 +112,7 @@ describe('owner loans', function () {
         fundAccount(8000);
 
         giveOwnerLoan($owner, 5000, ['payment_method' => 'mobile_banking', 'mobile_provider' => 'bkash', 'mobile_number' => '01712345678']);
-        $bankLoan = giveOwnerLoan($owner, 8000, ['payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan', 'bank_account_number' => '123']);
+        $bankLoan = giveOwnerLoan($owner, 8000, ['payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan', 'bank_account_number' => '123']);
 
         financeSummary()
             ->assertJsonPath('data.cash_in_hand', 0)
@@ -120,7 +120,7 @@ describe('owner loans', function () {
             ->assertJsonPath('data.bank_balance', 0);
 
         // The owner returns 8,000 into the bank.
-        returnOwnerLoan($owner, $bankLoan, 8000, ['payment_method' => 'bank', 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan', 'bank_account_number' => '123'])
+        returnOwnerLoan($owner, $bankLoan, 8000, ['payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(), 'bank_name' => 'DBBL', 'bank_branch' => 'Uttara', 'bank_account_name' => 'Afwan', 'bank_account_number' => '123'])
             ->assertCreated();
         approveAllAccountsEntries();
         financeSummary()->assertJsonPath('data.bank_balance', 8000);

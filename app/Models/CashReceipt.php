@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * what it pays for: per company an amount and the passports (lines). Create, edit and delete through
  * App\Services\CashReceiptService, which keeps the ledger line in step.
  */
-#[Fillable(['date', 'party_id', 'receipt_type', 'owner_loan_id', 'business_type', 'country_code', 'amount', 'payment_method', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'note'])]
+#[Fillable(['date', 'party_id', 'receipt_type', 'owner_loan_id', 'business_type', 'country_code', 'amount', 'payment_method', 'company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'note'])]
 class CashReceipt extends Model
 {
     /** @use HasFactory<CashReceiptFactory> */
@@ -100,5 +100,15 @@ class CashReceipt extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
+     * Our bank account the money left from (a payment) or came into (a receipt).
+     *
+     * @return BelongsTo<CompanyBankAccount, $this>
+     */
+    public function companyBankAccount(): BelongsTo
+    {
+        return $this->belongsTo(CompanyBankAccount::class);
     }
 }
