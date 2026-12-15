@@ -36,7 +36,7 @@ it('lets the accounts head keep the expense types; the team only picks an active
     fundAccount(5000, 'cash');
     $payment = [
         'date' => '2026-10-10', 'payee_type' => 'other', 'payee_name' => 'City Bank', 'payment_type' => 'expense',
-        'expense_category' => 'bank_charges', 'purpose' => 'Charges', 'amount' => 100, 'payment_method' => 'cash',
+        'expense_category' => 'bank_charges', 'purpose' => 'Charges', 'amount' => 100, 'payment_method' => 'cash', ...cashReceiver(),
     ];
     $paymentId = $this->postJson('/api/accounts/cash-payments', $payment)->assertCreated()->json('data.id');
 

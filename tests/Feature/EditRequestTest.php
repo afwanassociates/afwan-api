@@ -14,7 +14,7 @@ function editTestCashOut(float $amount): TestResponse
 {
     return test()->postJson('/api/accounts/cash-payments', [
         'date' => '2026-10-06', 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense', 'expense_category' => 'office_rent',
-        'purpose' => 'Rent', 'amount' => $amount, 'payment_method' => 'cash',
+        'purpose' => 'Rent', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
     ]);
 }
 
@@ -35,7 +35,7 @@ function receiptEdit(Party $party, float $amount): array
     return [
         'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
-        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash',
+        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
     ];
 }
 
@@ -180,7 +180,7 @@ describe('edit requests for approved entries', function () {
         Sanctum::actingAs($clerk);
         $this->putJson("/api/accounts/cash-payments/{$paid}/edit", [
             'date' => '2026-10-06', 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense', 'expense_category' => 'office_rent',
-            'purpose' => 'Rent', 'amount' => 900, 'payment_method' => 'cash',
+            'purpose' => 'Rent', 'amount' => 900, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertOk();
         Sanctum::actingAs($boss);
         $this->postJson("/api/accounts/edit-requests/{$request}/approve")->assertOk();

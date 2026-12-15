@@ -461,6 +461,7 @@ class EntryEdits
             'payment_method' => 'Paid by',
             'company_bank_account_id' => 'Our bank account',
             'channel' => 'Bank or mobile banking',
+            'received_by_nid_passport' => 'Received by NID / Passport',
             default => ucfirst(str_replace('_', ' ', preg_replace('/_id$/', '', $key))),
         };
     }

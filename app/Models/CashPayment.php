@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * purpose). Write through App\Services\CashPaymentService, which keeps the
  * ledger line in step and the cash in hand from going negative.
  */
-#[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'malaysia_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'note'])]
+#[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'malaysia_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'received_by_name', 'received_by_mobile', 'received_by_nid_passport', 'note'])]
 class CashPayment extends Model
 {
     use HasApproval, HasEditRequests;

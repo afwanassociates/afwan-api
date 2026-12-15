@@ -101,6 +101,7 @@ class CashPaymentService
     {
         $isBank = $data['payment_method'] === PaymentMethod::Bank->value;
         $isMobile = $data['payment_method'] === PaymentMethod::MobileBanking->value;
+        $isCash = $data['payment_method'] === PaymentMethod::Cash->value;
         $isOther = $data['payee_type'] === PayeeType::Other->value;
         $isAgent = $data['payee_type'] === PayeeType::Agent->value;
         // An agent payment keeps the agent's name as it was (cash book, approvals).
@@ -134,6 +135,9 @@ class CashPaymentService
             'bank_account_number' => $isBank ? $data['bank_account_number'] : null,
             'mobile_provider' => $isMobile ? $data['mobile_provider'] : null,
             'mobile_number' => $isMobile ? $data['mobile_number'] : null,
+            'received_by_name' => $isCash ? ($data['received_by_name'] ?? null) : null,
+            'received_by_mobile' => $isCash ? ($data['received_by_mobile'] ?? null) : null,
+            'received_by_nid_passport' => $isCash ? ($data['received_by_nid_passport'] ?? null) : null,
             'note' => $data['note'] ?? null,
         ];
     }

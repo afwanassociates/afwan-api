@@ -294,7 +294,7 @@ describe('party ledger', function () {
         $this->postJson('/api/accounts/cash-receipts', [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
             'business_type' => 'recruitment', 'country_code' => 'MY',
-            'receipt_type' => 'cash', 'amount' => 3000, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 3000, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertCreated();
         // A refund is a cash payment (here from the bank, paid from another client's money),
         // never a hand-entered line.
@@ -373,7 +373,7 @@ describe('party ledger', function () {
         $this->postJson('/api/accounts/cash-receipts', [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
             'business_type' => 'recruitment', 'country_code' => 'MY',
-            'receipt_type' => 'cash', 'amount' => 50, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 50, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertCreated();
         $fromReceipt = $party->transactions()->whereNotNull('cash_receipt_id')->value('id');
 

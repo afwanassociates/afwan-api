@@ -15,7 +15,7 @@ function cancelTestReceipt(Party $party, User $clerk, float $amount, array $extr
     $id = test()->postJson('/api/accounts/cash-receipts', [
         'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
-        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash', ...$extra,
+        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(), ...$extra,
     ])->assertCreated()->json('data.id');
     Sanctum::actingAs(User::factory()->accountsHead()->create());
     test()->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")->assertOk();
@@ -135,7 +135,7 @@ describe('cancelling approved entries', function () {
         $id = cancelTestReceipt(Party::factory()->create(), $clerk, 1000);
         $paid = $this->postJson('/api/accounts/cash-payments', [
             'date' => '2026-10-06', 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense', 'expense_category' => 'office_rent',
-            'purpose' => 'Rent', 'amount' => 800, 'payment_method' => 'cash',
+            'purpose' => 'Rent', 'amount' => 800, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertCreated()->json('data.id');
         Sanctum::actingAs(User::factory()->accountsHead()->create());
         $this->postJson("/api/accounts/approvals/cash-payments/{$paid}/approve")->assertOk();
@@ -161,7 +161,7 @@ describe('cancelling approved entries', function () {
         fundAccount(5000, 'cash');
         $payment = $this->postJson('/api/accounts/cash-payments', [
             'date' => '2026-10-06', 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense', 'expense_category' => 'office_rent',
-            'purpose' => 'Rent', 'amount' => 800, 'payment_method' => 'cash',
+            'purpose' => 'Rent', 'amount' => 800, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertCreated()->json('data.id');
 
         // Pending: deleted directly, not cancelled.
@@ -194,7 +194,7 @@ describe('cancelling approved entries', function () {
         $this->putJson("/api/accounts/cash-receipts/{$id}/edit", [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
             'business_type' => 'recruitment', 'country_code' => 'MY',
-            'receipt_type' => 'cash', 'amount' => 4000, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 4000, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertOk();
         Sanctum::actingAs($boss);
         $this->postJson("/api/accounts/edit-requests/{$request}/approve")->assertOk();

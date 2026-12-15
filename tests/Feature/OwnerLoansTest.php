@@ -13,7 +13,7 @@ function loanFund(float $amount, string $date = '2026-10-01'): void
     test()->postJson('/api/accounts/cash-receipts', [
         'date' => $date, 'party_type' => 'client', 'party_id' => Party::factory()->create()->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
-        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash',
+        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
     ])->assertCreated();
     approveAllAccountsEntries();
 }
@@ -23,7 +23,7 @@ function giveOwnerLoan(Party $owner, float $amount, array $overrides = []): int
 {
     $id = test()->postJson('/api/accounts/cash-payments', [
         'date' => '2026-10-05', 'payee_type' => 'owner', 'party_id' => $owner->id, 'payment_type' => 'owner_loan',
-        'amount' => $amount, 'payment_method' => 'cash', 'purpose' => 'Office setup', ...$overrides,
+        'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(), 'purpose' => 'Office setup', ...$overrides,
     ])->assertCreated()->json('data.id');
     approveAllAccountsEntries();
 
@@ -35,7 +35,7 @@ function returnOwnerLoan(Party $owner, ?int $loanId, float $amount, array $overr
 {
     return test()->postJson('/api/accounts/cash-receipts', [
         'date' => '2026-10-20', 'party_type' => 'owner', 'party_id' => $owner->id, 'receipt_type' => 'loan_return',
-        'owner_loan_id' => $loanId, 'amount' => $amount, 'payment_method' => 'cash', ...$overrides,
+        'owner_loan_id' => $loanId, 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(), ...$overrides,
     ]);
 }
 
@@ -148,13 +148,13 @@ describe('owner loans', function () {
         // Editing a return does not count itself.
         $this->putJson("/api/accounts/cash-receipts/{$receipt}", [
             'date' => '2026-10-20', 'party_type' => 'owner', 'party_id' => $owner->id, 'receipt_type' => 'loan_return',
-            'owner_loan_id' => $loan, 'amount' => 4000, 'payment_method' => 'cash',
+            'owner_loan_id' => $loan, 'amount' => 4000, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertOk();
 
         // A loan waiting for approval cannot be settled yet.
         $pending = $this->postJson('/api/accounts/cash-payments', [
             'date' => '2026-10-06', 'payee_type' => 'owner', 'party_id' => $owner->id, 'payment_type' => 'owner_loan',
-            'amount' => 500, 'payment_method' => 'cash',
+            'amount' => 500, 'payment_method' => 'cash', ...cashReceiver(),
         ])->json('data.id');
         loanBill($pending, 100)->assertUnprocessable()
             ->assertJsonValidationErrors(['owner_loan_id' => 'Loan CP-2026-0003 is not approved yet, so it cannot be settled.']);

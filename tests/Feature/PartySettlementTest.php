@@ -37,7 +37,7 @@ describe('party settlement', function () {
         // One receipt of 80,000 for the four: 20,000 each (part payment).
         $receiptId = $this->postJson('/api/accounts/cash-receipts', [
             'date' => '2026-12-01', 'party_type' => 'client', 'party_id' => $this->party->id, 'receipt_type' => 'cash',
-            'business_type' => 'recruitment', 'country_code' => 'MY', 'amount' => 80000, 'payment_method' => 'cash',
+            'business_type' => 'recruitment', 'country_code' => 'MY', 'amount' => 80000, 'payment_method' => 'cash', ...cashReceiver(),
             'companies' => [['company_id' => $this->company->id, 'amount' => 80000, 'is_full_payment' => false,
                 'passport_ids' => [$this->a->id, $this->b->id, $this->c->id, $this->d->id]]],
         ])->assertCreated()->json('data.id');
@@ -186,7 +186,7 @@ describe('party settlement', function () {
         Sanctum::actingAs($this->staff);
         $refund = [
             'date' => '2026-12-06', 'payee_type' => 'client', 'party_id' => $this->party->id, 'payment_type' => 'refund',
-            'amount' => 7000, 'payment_method' => 'cash', 'refund_passports' => [['passport_entry_id' => $this->d->id, 'amount' => 8000]],
+            'amount' => 7000, 'payment_method' => 'cash', ...cashReceiver(), 'refund_passports' => [['passport_entry_id' => $this->d->id, 'amount' => 8000]],
         ];
         $this->postJson('/api/accounts/cash-payments', $refund)->assertUnprocessable()->assertJsonValidationErrors(['refund_passports']);
         $refund['refund_passports'][0]['amount'] = 7000;

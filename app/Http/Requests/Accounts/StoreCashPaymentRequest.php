@@ -29,7 +29,7 @@ class StoreCashPaymentRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        foreach (['payee_name', 'purpose', 'bill_no', 'bank_name', 'bank_branch', 'bank_account_name', 'note'] as $field) {
+        foreach (['payee_name', 'purpose', 'bill_no', 'bank_name', 'bank_branch', 'bank_account_name', 'received_by_name', 'note'] as $field) {
             if (is_string($this->input($field))) {
                 $this->merge([$field => Normalize::name($this->input($field)) ?: null]);
             }
@@ -38,6 +38,14 @@ class StoreCashPaymentRequest extends FormRequest
             $this->merge(['bank_account_number' => preg_replace('/\s+/', '', $this->input('bank_account_number')) ?: null]);
         }
         $this->normalizeMobileNumber();
+        // Who took the cash (user, 2026-12-15): "+880 1712-345678" → "01712345678".
+        if (is_string($this->input('received_by_mobile'))) {
+            $digits = preg_replace('/\D+/', '', $this->input('received_by_mobile'));
+            $this->merge(['received_by_mobile' => preg_replace('/^880?(?=1)/', '0', $digits) ?: null]);
+        }
+        if (is_string($this->input('received_by_nid_passport'))) {
+            $this->merge(['received_by_nid_passport' => Normalize::passportNumber($this->input('received_by_nid_passport')) ?: null]);
+        }
     }
 
     /**
@@ -97,6 +105,10 @@ class StoreCashPaymentRequest extends FormRequest
             'bank_account_number' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:30', 'regex:/^[0-9A-Za-z-]+$/'],
             ...$this->companyBankAccountRules($this->payment()?->company_bank_account_id),
             ...$this->mobileBankingRules(),
+            // Cash in hand: who took the cash (user, 2026-12-15).
+            'received_by_name' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Cash->value, 'string', 'max:150'],
+            'received_by_mobile' => ['nullable', 'string', 'regex:/^01[3-9]\d{8}$/'],
+            'received_by_nid_passport' => ['nullable', 'string', 'max:50'],
             'note' => ['nullable', 'string', 'max:500'],
             // A refund to a party may name the passports it pays back (user, 2026-12-10).
             'refund_passports' => ['nullable', 'array', 'max:200'],
@@ -183,6 +195,8 @@ class StoreCashPaymentRequest extends FormRequest
             'bank_account_name.required_if' => 'Enter the bank account name.',
             'bank_account_number.required_if' => 'Enter the bank account number.',
             'bank_account_number.regex' => 'Use only digits, letters and dashes.',
+            'received_by_name.required_if' => 'Enter the name of who received the cash.',
+            'received_by_mobile.regex' => 'Enter an 11-digit mobile number (01XXXXXXXXX).',
             ...$this->companyBankAccountMessages('was paid from'),
             ...$this->mobileBankingMessages(),
         ];

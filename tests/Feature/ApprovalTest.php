@@ -11,7 +11,7 @@ function cashIn(Party $party, float $amount = 1000, string $date = '2026-10-05')
     return test()->postJson('/api/accounts/cash-receipts', [
         'date' => $date, 'party_type' => 'client', 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
-        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash',
+        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
     ])->assertCreated()->json('data.id');
 }
 
@@ -19,7 +19,7 @@ function cashOut(float $amount, string $date = '2026-10-06'): TestResponse
 {
     return test()->postJson('/api/accounts/cash-payments', [
         'date' => $date, 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense', 'expense_category' => 'office_rent',
-        'purpose' => 'Rent', 'amount' => $amount, 'payment_method' => 'cash',
+        'purpose' => 'Rent', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
     ]);
 }
 
@@ -113,7 +113,7 @@ describe('approval', function () {
         $this->putJson("/api/accounts/cash-receipts/{$staff}", [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
             'business_type' => 'recruitment', 'country_code' => 'MY',
-            'receipt_type' => 'cash', 'amount' => 600, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 600, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertOk();
 
         Sanctum::actingAs($superAdmin = User::factory()->superAdmin()->create());
@@ -126,7 +126,7 @@ describe('approval', function () {
         $this->putJson("/api/accounts/cash-receipts/{$id}", [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
             'business_type' => 'recruitment', 'country_code' => 'MY',
-            'receipt_type' => 'cash', 'amount' => 900, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 900, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertOk();
         $this->postJson("/api/accounts/approvals/cash-receipts/{$id}/approve")->assertForbidden();
 
@@ -161,7 +161,7 @@ describe('approval', function () {
         $this->putJson("/api/accounts/cash-receipts/{$id}", [
             'date' => '2026-10-05', 'party_type' => 'client', 'party_id' => $party->id,
             'business_type' => 'recruitment', 'country_code' => 'MY',
-            'receipt_type' => 'cash', 'amount' => 950, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 950, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertOk()->assertJsonPath('data.status', 'pending');
 
         Sanctum::actingAs($head);

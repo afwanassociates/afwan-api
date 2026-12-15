@@ -284,7 +284,7 @@ describe('cash book', function () {
         receipt($party, 9999, '2026-10-01', 'bank')->assertCreated();
         $this->postJson('/api/accounts/cash-payments', [
             'date' => '2026-10-02', 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense',
-            'expense_category' => 'office_rent', 'purpose' => 'October rent', 'bill_no' => 'R-17', 'amount' => 300, 'payment_method' => 'cash',
+            'expense_category' => 'office_rent', 'purpose' => 'October rent', 'bill_no' => 'R-17', 'amount' => 300, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertCreated();
         transfer('deposit', 700, '2026-10-02')->assertCreated();
         // The bank money is still pending, so nothing can be withdrawn from it yet.

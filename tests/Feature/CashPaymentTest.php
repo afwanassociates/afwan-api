@@ -14,7 +14,7 @@ function receiveCash(float $amount, string $date = '2026-10-01'): void
     test()->postJson('/api/accounts/cash-receipts', [
         'date' => $date, 'party_type' => 'client', 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY',
-        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash',
+        'receipt_type' => 'cash', 'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
     ])->assertCreated();
     approveAllAccountsEntries();
 }
@@ -29,12 +29,42 @@ function paymentPayload(array $overrides = []): array
         'expense_category' => 'office_rent',
         'purpose' => 'Office rent',
         'amount' => 500,
-        'payment_method' => 'cash',
+        'payment_method' => 'cash', ...cashReceiver(),
         ...$overrides,
     ];
 }
 
 describe('cash payments', function () {
+    it('records who received the cash on a cash-in-hand payment, and only then', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(10000);
+        $base = paymentPayload();
+        unset($base['received_by_name'], $base['received_by_mobile'], $base['received_by_nid_passport']);
+
+        $this->postJson('/api/accounts/cash-payments', $base)->assertJsonValidationErrors([
+            'received_by_name' => 'Enter the name of who received the cash.',
+        ]);
+        // Mobile and NID / Passport are optional.
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'received_by_name' => 'Karim'])
+            ->assertCreated()
+            ->assertJsonPath('data.received_by_mobile', null)
+            ->assertJsonPath('data.received_by_nid_passport', null);
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'received_by_name' => 'Rahim', 'received_by_mobile' => '12345', 'received_by_nid_passport' => 'A1'])
+            ->assertJsonValidationErrors(['received_by_mobile' => 'Enter an 11-digit mobile number (01XXXXXXXXX).']);
+
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'received_by_name' => '  Rahim   Uddin ', 'received_by_mobile' => '+880 1712-345678', 'received_by_nid_passport' => 'a 1234567'])
+            ->assertCreated()
+            ->assertJsonPath('data.received_by_name', 'Rahim Uddin')
+            ->assertJsonPath('data.received_by_mobile', '01712345678')
+            ->assertJsonPath('data.received_by_nid_passport', 'A1234567');
+
+        // Paid by bank: no receiver needed, none kept.
+        fundAccount(5000);
+        $this->postJson('/api/accounts/cash-payments', [...$base, ...cashReceiver(), 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(),
+            'bank_name' => 'City Bank', 'bank_branch' => 'Feni', 'bank_account_name' => 'Rahman', 'bank_account_number' => '777'])
+            ->assertCreated()->assertJsonPath('data.received_by_name', null);
+    });
+
     it('pays another payee as an expense, numbered per year, with no ledger line', function () {
         Sanctum::actingAs($user = User::factory()->accounts()->create());
         receiveCash(5000);

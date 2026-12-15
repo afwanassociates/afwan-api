@@ -110,7 +110,7 @@ describe('the Own agent', function () {
 
         $this->postJson('/api/accounts/cash-payments', [
             'date' => '2026-04-10', 'payee_type' => 'agent', 'recruitment_agent_id' => $own->id,
-            'payment_type' => 'agent_payment', 'amount' => 100, 'payment_method' => 'cash',
+            'payment_type' => 'agent_payment', 'amount' => 100, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertJsonValidationErrors(['recruitment_agent_id']);
     });
 });

@@ -8,7 +8,7 @@ use Laravel\Sanctum\Sanctum;
 function expensePaid(array $data): int
 {
     $id = test()->postJson('/api/accounts/cash-payments', [
-        'date' => '2026-10-10', 'payment_method' => 'cash', ...$data,
+        'date' => '2026-10-10', 'payment_method' => 'cash', ...cashReceiver(), ...$data,
     ])->assertCreated()->json('data.id');
     approveAllAccountsEntries();
 
@@ -21,7 +21,7 @@ describe('expense report', function () {
         // Cash to spend from.
         $this->postJson('/api/accounts/cash-receipts', [
             'date' => '2026-10-01', 'party_type' => 'owner', 'party_id' => Party::factory()->owner()->create()->id,
-            'receipt_type' => 'cash', 'amount' => 500000, 'payment_method' => 'cash',
+            'receipt_type' => 'cash', 'amount' => 500000, 'payment_method' => 'cash', ...cashReceiver(),
         ])->assertCreated();
         approveAllAccountsEntries();
 

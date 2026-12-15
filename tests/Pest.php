@@ -268,3 +268,13 @@ function ourBankAccountId(): int
         ['bank_name' => 'Dutch-Bangla Bank', 'branch' => 'Motijheel', 'account_name' => 'Afwan Associates'],
     )->id;
 }
+
+/**
+ * Who took the cash on a cash-in-hand payment (required since 2026-12-15).
+ *
+ * @return array<string, string>
+ */
+function cashReceiver(): array
+{
+    return ['received_by_name' => 'Rahim Uddin', 'received_by_mobile' => '01712345678', 'received_by_nid_passport' => '1234567890'];
+}

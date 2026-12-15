@@ -104,8 +104,10 @@ describe('step payments', function () {
             ->and($row['steps']['calling'])->toMatchArray(['qty' => 2, 'rate' => 150000.0, 'total' => 300000.0, 'paid' => 0.0, 'due' => 300000.0])
             ->and($row['steps']['visa'])->toMatchArray(['qty' => 1, 'total' => 300000.0])
             ->and($row['steps']['flight'])->toMatchArray(['qty' => 1, 'rate' => 250000.0, 'total' => 250000.0])
-            ->and($row)->toMatchArray(['total' => 1250000.0, 'paid' => 350000.0, 'waiting' => 350000.0, 'due' => 900000.0, 'ahead' => 0.0]);
-        expect($response->json('totals.due'))->toEqual(900000);
+            // Total due: only passports at Fit, Calling or Visa done (the flown one's 8,00,000 is
+            // in the Flight column only).
+            ->and($row)->toMatchArray(['total' => 1250000.0, 'paid' => 350000.0, 'waiting' => 350000.0, 'due' => 100000.0, 'ahead' => 0.0]);
+        expect($response->json('totals.due'))->toEqual(100000);
     });
 
     it('works out the step report due per passport: one paid more does not pay another', function () {
@@ -118,11 +120,12 @@ describe('step payments', function () {
         ])->assertOk();
 
         $row = $this->getJson('/api/payment-report/steps?country_code=MY')->assertOk()->json('data.0');
-        // Owed: 80,000 × 2 + 2,30,000 + 8,00,000; the calling and flown passports still owe all of theirs.
-        expect($row)->toMatchArray(['total' => 1190000.0, 'paid' => 200000.0, 'due' => 1030000.0, 'ahead' => 40000.0])
+        // Owed: 80,000 × 2 + 2,30,000 + 8,00,000; the calling and flown passports still owe all of
+        // theirs. Total due leaves out the flown passport (8,00,000); the step cells show it all.
+        expect($row)->toMatchArray(['total' => 1190000.0, 'paid' => 200000.0, 'due' => 230000.0, 'ahead' => 40000.0])
             ->and(collect($row['steps'])->sum('due'))->toEqual(1030000)
             ->and($row['steps']['medical'])->toMatchArray(['total' => 320000.0, 'paid' => 160000.0, 'due' => 160000.0]);
-        // The same as the payment report's due now.
+        // The step cells add up to the payment report's due now.
         expect($this->getJson('/api/payment-report?country_code=MY')->json('summary.due_now'))->toEqual(1030000);
     });
 
@@ -217,5 +220,16 @@ describe('step payments', function () {
         ])->assertOk();
         expect($due($there->id))->toEqual(250000);
         $this->getJson('/api/payment-report/step-rates')->assertJsonCount(1, 'data');
+    });
+    it('lists only references with a fit passport for the company', function () {
+        // Another party whose passport is not fit yet: not in the step report.
+        $waiting = Party::factory()->create(['name' => 'Not Fit Yet Travels']);
+        $passport = PassportEntry::factory()->create(['reference_id' => $waiting->id, 'company_id' => $this->company->id, 'country_code' => 'BD', 'price' => 500000]);
+        DB::table('passport_entries')->where('id', $passport->id)->update(['current_stage' => 'medical', 'stage_status' => 'pending']);
+
+        Sanctum::actingAs($this->head);
+        $rows = collect($this->getJson('/api/payment-report/steps?country_code=MY')->assertOk()->json('data'));
+        expect($rows->pluck('reference.id')->all())->toBe([$this->party->id])
+            ->and($rows->first()['steps']['medical']['qty'])->toBe(4);
     });
 });

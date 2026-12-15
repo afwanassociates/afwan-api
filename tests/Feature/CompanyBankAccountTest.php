@@ -102,7 +102,7 @@ it('records our account on bank payments and receipts and fills the other side f
     $cash = $this->postJson('/api/accounts/cash-receipts', [
         'date' => '2026-10-03', 'party_type' => 'client', 'party_id' => $party->id,
         'business_type' => 'recruitment', 'country_code' => 'MY', 'receipt_type' => 'cash', 'amount' => 100,
-        'payment_method' => 'cash', 'company_bank_account_id' => $ours,
+        'payment_method' => 'cash', ...cashReceiver(), 'company_bank_account_id' => $ours,
     ])->assertCreated()->json('data.id');
     expect(CashReceipt::find($cash)->company_bank_account_id)->toBeNull();
 
