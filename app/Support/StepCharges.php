@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\DB;
  * Step payments (user, 2026-12-10, from the agent sheet): a reference pays for its passports
  * step by step. Each step done adds that step's amount to what it owes now: Fit (medical fit),
  * Calling done, Visa done; Flight done makes the whole price due (Flight is the rest). The
- * amounts are the reference's own, the same for all its companies (step_rates, set by the
- * accounts head on the Party Rates "Passport step payment" tab, apart from the reference's
- * price); a reference without them
+ * amounts are the reference's own (step_rates, set by the accounts head on the Party Rates
+ * "Passport step payment" tab, apart from the reference's price): for one company (user,
+ * 2026-12-15) or else for all its companies; a reference without them
  * owes the whole price at once, as before. Nothing more than what is due now is received.
  *
  * A returned passport owes the steps it had done (none: nothing), locked on the passport when
@@ -30,7 +30,7 @@ class StepCharges
     /** step_rates column of each step. */
     public const COLUMNS = ['medical' => 'fit_amount', 'calling' => 'calling_amount', 'visa' => 'visa_amount'];
 
-    /** @var array<int, array<string, float>>|null party id => step amounts */
+    /** @var array<string, array<string, float>>|null "party:company" ("party:" all companies) => step amounts */
     private ?array $rates = null;
 
     public function __construct(private readonly Workflow $workflow) {}
@@ -96,20 +96,22 @@ class StepCharges
     }
 
     /**
-     * A reference's step amounts, for all its companies (null: none set, the whole price is due).
+     * A reference's step amounts for a company: its amounts for that company, else for all its
+     * companies (null: none set, the whole price is due).
      *
      * @return array<string, float>|null step => amount
      */
-    public function amounts(?int $referenceId): ?array
+    public function amounts(?int $referenceId, ?int $companyId = null): ?array
     {
         if ($referenceId === null) {
             return null;
         }
         $this->rates ??= StepRate::query()->get()
-            ->mapWithKeys(fn (StepRate $r) => [$r->party_id => self::amountsOf($r)])
+            ->mapWithKeys(fn (StepRate $r) => ["{$r->party_id}:{$r->company_id}" => self::amountsOf($r)])
             ->all();
 
-        return $this->rates[$referenceId] ?? null;
+        return ($companyId !== null ? ($this->rates["{$referenceId}:{$companyId}"] ?? null) : null)
+            ?? $this->rates["{$referenceId}:"] ?? null;
     }
 
     /**
@@ -121,25 +123,29 @@ class StepCharges
     }
 
     /**
-     * Set (null removes) a reference's step amounts. With $updateExisting, its
-     * passports already returned (not cleared) take the new charge.
+     * Set (null removes) a reference's step amounts for one company, or for all its companies
+     * ($companyId null). With $updateExisting, its passports already returned (not cleared)
+     * take the new charge: the company's only, or all of them.
      *
      * @param  array<string, float>|null  $amounts  step => amount
      * @return array{returned: int}
      */
-    public function set(int $referenceId, ?array $amounts, bool $updateExisting): array
+    public function set(int $referenceId, ?int $companyId, ?array $amounts, bool $updateExisting): array
     {
+        $row = StepRate::query()->where('party_id', $referenceId)
+            ->when($companyId, fn ($q, int $id) => $q->where('company_id', $id), fn ($q) => $q->whereNull('company_id'));
         if ($amounts === null) {
-            StepRate::query()->where('party_id', $referenceId)->delete();
+            $row->delete();
         } else {
-            StepRate::query()->updateOrCreate(
-                ['party_id' => $referenceId],
-                collect(self::COLUMNS)->mapWithKeys(fn (string $column, string $step) => [$column => $amounts[$step] ?? 0])->all(),
-            );
+            $values = collect(self::COLUMNS)->mapWithKeys(fn (string $column, string $step) => [$column => $amounts[$step] ?? 0])->all();
+            $existing = $row->first();
+            $existing
+                ? $existing->update($values)
+                : StepRate::query()->create(['party_id' => $referenceId, 'company_id' => $companyId, ...$values]);
         }
         $this->forget();
 
-        return ['returned' => $updateExisting ? $this->updateReturned($referenceId) : 0];
+        return ['returned' => $updateExisting ? $this->updateReturned($referenceId, $companyId) : 0];
     }
 
     /** Forget the loaded amounts (after a change). */
@@ -190,7 +196,7 @@ class StepCharges
 
         return $this->owedFor(
             $passport->price !== null ? (float) $passport->price : null,
-            $this->amounts($passport->reference_id),
+            $this->amounts($passport->reference_id, $passport->company_id),
             $this->reached($passport->current_stage, $passport->stage_status),
         );
     }
@@ -214,7 +220,7 @@ class StepCharges
         if ($passport->clearance_id !== null) {
             return max(0.0, PassportMoney::paidOf([$passport->id])[$passport->id] ?? 0.0);
         }
-        $amounts = $this->amounts($passport->reference_id);
+        $amounts = $this->amounts($passport->reference_id, $passport->company_id);
         if ($amounts === null || $step === null) {
             return 0.0;
         }
@@ -224,14 +230,15 @@ class StepCharges
 
     /**
      * After a reference's step amounts changed: its passports already returned (not cleared)
-     * take the new charge. Returns how many changed.
+     * take the new charge, the company's only when $companyId is given. Returns how many changed.
      */
-    public function updateReturned(int $referenceId): int
+    public function updateReturned(int $referenceId, ?int $companyId = null): int
     {
         $this->forget();
         $updated = 0;
         PassportEntry::withTrashed()
             ->where('reference_id', $referenceId)
+            ->when($companyId, fn ($q, int $id) => $q->where('company_id', $id))
             ->whereNotNull('current_return_id')
             ->whereNull('clearance_id')
             ->get()

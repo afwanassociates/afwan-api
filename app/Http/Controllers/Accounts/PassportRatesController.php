@@ -94,62 +94,87 @@ class PassportRatesController extends Controller
 
     /**
      * GET /payment-report/step-rates — every reference's passport step payment (user,
-     * 2026-12-10), the same for all its companies, with its passports and their lowest and
-     * highest price (Flight is the rest of each passport's price).
+     * 2026-12-10): for all its companies (company null) or, used instead, for one company
+     * (user, 2026-12-15), with the passports it covers and their lowest and highest price
+     * (Flight is the rest of each passport's price). An all-companies row covers the passports
+     * of the companies without their own row.
      */
     public function stepRates(): JsonResponse
     {
-        $passports = DB::table('passport_entries')->whereNull('deleted_at')->whereNotNull('reference_id')
-            ->selectRaw('reference_id, count(*) as n, min(price) as low, max(price) as high')
-            ->groupBy('reference_id')
-            ->get()->keyBy('reference_id');
+        $rates = StepRate::query()->with(['party:id,code,name', 'company:id,name,country_code'])->get();
+        $own = $rates->whereNotNull('company_id')->groupBy('party_id')
+            ->map(fn ($rows) => $rows->pluck('company_id')->all());
 
         return response()->json([
-            'data' => StepRate::query()
-                ->with('party:id,code,name')
-                ->get()
-                ->sortBy(fn (StepRate $r) => mb_strtolower($r->party->name))
-                ->map(function (StepRate $r) use ($passports) {
-                    $mine = $passports[$r->party_id] ?? null;
+            'data' => $rates
+                ->sortBy(fn (StepRate $r) => mb_strtolower($r->party->name).' '.($r->company ? '1 '.mb_strtolower($r->company->name) : '0'))
+                ->map(function (StepRate $r) use ($own) {
+                    $prices = $this->stepPrices($r->party_id, $r->company_id, $r->company_id === null ? ($own[$r->party_id] ?? []) : []);
 
                     return [
+                        'id' => $r->id,
                         'reference' => ['id' => $r->party->id, 'code' => $r->party->code, 'name' => $r->party->name],
+                        'company' => $r->company ? ['id' => $r->company->id, 'name' => $r->company->name, 'country_code' => $r->company->country_code] : null,
                         'steps' => StepCharges::amountsOf($r),
-                        'passports' => (int) ($mine->n ?? 0),
-                        'price_low' => $mine?->low !== null ? (float) $mine->low : null,
-                        'price_high' => $mine?->high !== null ? (float) $mine->high : null,
+                        ...$prices,
                     ];
                 })->values()->all(),
         ]);
     }
 
     /**
-     * PUT /payment-report/step-rates — set a reference's passport step payment (steps null
-     * removes it: the whole price is due at once). It may not add up to more than the lowest
-     * price of its passports. With update_existing, its passports already returned take the new
-     * charge (not cleared ones).
+     * PUT /payment-report/step-rates — set a reference's passport step payment for one company
+     * (company_id) or for all its companies (company_id null); steps null removes it (a company
+     * then follows the all-companies amounts; with none, the whole price is due at once). It may
+     * not add up to more than the lowest price of the passports it covers. With
+     * update_existing, those passports already returned take the new charge (not cleared ones).
      */
     public function setStepRates(Request $request, StepCharges $charges): JsonResponse
     {
         $data = $request->validate([
             'party_id' => ['required', 'integer', Rule::exists('parties', 'id')->where('type', PartyType::Client->value)],
+            'company_id' => ['nullable', 'integer', Rule::exists('companies', 'id')],
             'steps' => ['present', 'nullable', 'array:'.implode(',', array_keys(StepCharges::STEPS))],
             ...collect(StepCharges::STEPS)->keys()->mapWithKeys(fn (string $step) => ["steps.{$step}" => ['required_with:steps', 'numeric', 'min:0', 'max:9999999999']])->all(),
             'update_existing' => ['boolean'],
         ]);
+        $partyId = (int) $data['party_id'];
+        $companyId = isset($data['company_id']) ? (int) $data['company_id'] : null;
         $steps = $data['steps'] === null ? null : collect(StepCharges::STEPS)->keys()
             ->mapWithKeys(fn (string $step) => [$step => round((float) $data['steps'][$step], 2)])->all();
         if ($steps !== null) {
-            $low = DB::table('passport_entries')->whereNull('deleted_at')->where('reference_id', $data['party_id'])->min('price');
-            if ($low !== null && array_sum($steps) - (float) $low > 0.004) {
-                throw ValidationException::withMessages(['steps' => 'Fit, Calling and Visa add up to more than the lowest price of this party\'s passports (৳'.number_format((float) $low, 2).'). Flight takes the rest of each price.']);
+            $except = $companyId === null
+                ? StepRate::query()->where('party_id', $partyId)->whereNotNull('company_id')->pluck('company_id')->all()
+                : [];
+            $low = $this->stepPrices($partyId, $companyId, $except)['price_low'];
+            if ($low !== null && array_sum($steps) - $low > 0.004) {
+                throw ValidationException::withMessages(['steps' => 'Fit, Calling and Visa add up to more than the lowest price of '
+                    .($companyId ? 'this party\'s passports for this company' : 'this party\'s passports').' (৳'.number_format($low, 2).'). Flight takes the rest of each price.']);
             }
         }
 
-        return response()->json(DB::transaction(fn () => $charges->set(
-            (int) $data['party_id'],
-            $steps,
-            (bool) ($data['update_existing'] ?? false),
-        )));
+        return response()->json(DB::transaction(fn () => $charges->set($partyId, $companyId, $steps, (bool) ($data['update_existing'] ?? false))));
+    }
+
+    /**
+     * The passports a step payment covers (one company's, or all but $except companies') and
+     * their lowest and highest price.
+     *
+     * @param  list<int>  $except
+     * @return array{passports: int, price_low: float|null, price_high: float|null}
+     */
+    private function stepPrices(int $partyId, ?int $companyId, array $except = []): array
+    {
+        $row = DB::table('passport_entries')->whereNull('deleted_at')->where('reference_id', $partyId)
+            ->when($companyId, fn ($q, int $id) => $q->where('company_id', $id))
+            ->when($companyId === null && $except !== [], fn ($q) => $q->whereNotIn('company_id', $except))
+            ->selectRaw('count(*) as n, min(price) as low, max(price) as high')
+            ->first();
+
+        return [
+            'passports' => (int) ($row->n ?? 0),
+            'price_low' => $row?->low !== null ? (float) $row->low : null,
+            'price_high' => $row?->high !== null ? (float) $row->high : null,
+        ];
     }
 }

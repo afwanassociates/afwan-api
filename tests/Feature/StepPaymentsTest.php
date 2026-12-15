@@ -140,7 +140,7 @@ describe('step payments', function () {
             ->assertJsonPath('data.0.price_low', 800000)
             ->assertJsonPath('data.0.price_high', 800000)
             ->assertJsonPath('data.0.passports', 5)
-            ->assertJsonMissingPath('data.0.company');
+            ->assertJsonPath('data.0.company', null);
 
         // The same step payment for another company of the party: a fit passport there owes Fit.
         $other = Company::factory()->create(['country_code' => 'MY', 'rate' => 600000]);
@@ -171,5 +171,51 @@ describe('step payments', function () {
         $this->putJson('/api/payment-report/step-rates', [
             'party_id' => $this->party->id, 'steps' => null,
         ])->assertForbidden();
+    });
+    it('lets one company have its own step amounts, used instead of the all-companies ones', function () {
+        $other = Company::factory()->create(['name' => 'Other Co', 'country_code' => 'MY', 'rate' => 600000]);
+        $there = PassportEntry::factory()->create(['reference_id' => $this->party->id, 'company_id' => $other->id, 'country_code' => 'BD']);
+        DB::table('passport_entries')->where('id', $there->id)->update(['current_stage' => 'visa', 'stage_status' => 'waiting']);
+        $due = function (int $id) {
+            Sanctum::actingAs($this->staff);
+            $passports = collect($this->getJson("/api/accounts/parties/{$this->party->id}/passports?country_code=MY")->json('data'))
+                ->flatMap(fn (array $group) => $group['passports'])->keyBy('id');
+            Sanctum::actingAs($this->head);
+
+            return $passports[$id]['due'];
+        };
+        // All companies: Fit 1,00,000 + Calling 1,50,000 done.
+        expect($due($there->id))->toEqual(250000);
+
+        Sanctum::actingAs($this->head);
+        // Not more than the lowest price of this company's passports (6,00,000).
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id, 'company_id' => $other->id,
+            'steps' => ['medical' => 300000, 'calling' => 200000, 'visa' => 200000],
+        ])->assertJsonValidationErrors(['steps' => 'passports for this company (৳600,000.00)']);
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id, 'company_id' => $other->id,
+            'steps' => ['medical' => 50000, 'calling' => 70000, 'visa' => 100000],
+        ])->assertOk();
+
+        // Its own amounts for that company; the first company keeps the all-companies ones.
+        expect($due($there->id))->toEqual(120000)
+            ->and($due($this->fit->id))->toEqual(100000);
+        $list = $this->getJson('/api/payment-report/step-rates')->assertOk()->assertJsonCount(2, 'data');
+        expect($list->json('data.0'))->toMatchArray(['company' => null, 'passports' => 5])
+            ->and($list->json('data.1.company'))->toMatchArray(['id' => $other->id, 'name' => 'Other Co'])
+            ->and($list->json('data.1'))->toMatchArray(['passports' => 1, 'price_low' => 600000.0]);
+        // The step report uses the company's amounts.
+        $row = collect($this->getJson('/api/payment-report/steps?country_code=MY')->json('data'))
+            ->firstWhere('company.id', $other->id);
+        expect($row['steps']['medical']['rate'])->toEqual(50000)
+            ->and($row['steps']['calling']['rate'])->toEqual(70000);
+
+        // Removed for the company: back to the all-companies amounts.
+        $this->putJson('/api/payment-report/step-rates', [
+            'party_id' => $this->party->id, 'company_id' => $other->id, 'steps' => null,
+        ])->assertOk();
+        expect($due($there->id))->toEqual(250000);
+        $this->getJson('/api/payment-report/step-rates')->assertJsonCount(1, 'data');
     });
 });

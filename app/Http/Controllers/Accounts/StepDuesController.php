@@ -90,7 +90,7 @@ class StepDuesController extends Controller
     private function row(Collection $group, StepCharges $steps, array $paid, array $waiting): array
     {
         $first = $group->first();
-        $amounts = $steps->amounts($first->reference_id);
+        $amounts = $steps->amounts($first->reference_id, $first->company_id);
         $cells = collect(self::COLUMNS)->map(fn () => ['qty' => 0, 'rate' => null, 'total' => 0.0, 'paid' => 0.0, 'due' => 0.0])->all();
         $owed = 0.0;
         $due = 0.0;
