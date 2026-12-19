@@ -14,9 +14,11 @@ use App\Models\PassportStepRecord;
 use App\Models\User;
 use App\Support\AgentGate;
 use App\Support\LocalDate;
+use App\Support\PassportLedger;
 use App\Support\Workflow;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -49,7 +51,7 @@ class WorkflowService
      * - every step completed: completed (when the last step was completed,
      *   e.g. the day the flight was confirmed).
      */
-    public function recompute(PassportEntry $passport): PassportEntry
+    public function recompute(PassportEntry $passport, bool $ledger = true): PassportEntry
     {
         $medical = $this->currentMedical($passport->id);
         [$stage, $status, $date] = $this->position($passport, $medical, $this->latestRecords($passport->id));
@@ -77,6 +79,10 @@ class WorkflowService
             $passport->setAttribute($column, $value)->syncOriginalAttribute($column);
         }
         $passport->unsetRelation('currentMedical')->unsetRelation('stepRecords');
+        if ($ledger) {
+            // Each step done is charged on its reference's ledger, on the day it was done.
+            PassportLedger::sync($passport);
+        }
 
         return $passport;
     }
@@ -88,12 +94,14 @@ class WorkflowService
     public function recomputeAll(int $chunk = 500): int
     {
         $count = 0;
+        // An old migration calls this before the ledger has step lines.
+        $ledger = Schema::hasColumn('party_transactions', 'step_key');
 
         // Every column: a migration may call this before later columns exist.
         PassportEntry::withTrashed()
-            ->chunkById($chunk, function (Collection $passports) use (&$count) {
+            ->chunkById($chunk, function (Collection $passports) use (&$count, $ledger) {
                 foreach ($passports as $passport) {
-                    $this->recompute($passport);
+                    $this->recompute($passport, $ledger);
                     $count++;
                 }
             });

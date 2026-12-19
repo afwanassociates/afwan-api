@@ -12,6 +12,8 @@ use App\Models\Party;
 use App\Models\PassportActivity;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\PassportMoney;
+use App\Support\ReferenceMoney;
 use App\Support\YearlyNumber;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -228,16 +230,23 @@ class Clearances
             $entry instanceof CashPayment => DB::table('cash_payment_passports')->where('cash_payment_id', $entry->id)->pluck('passport_entry_id'),
             default => collect(),
         };
-        if ($ids->isEmpty()) {
-            return;
-        }
-        $cleared = DB::table('passport_entries as p')
+        $cleared = $ids->isEmpty() ? null : DB::table('passport_entries as p')
             ->join('clearances as c', 'c.id', '=', 'p.clearance_id')
             ->whereIn('p.id', $ids)
             ->select('p.entry_no', 'c.clearance_no')
             ->first();
         if ($cleared !== null) {
             throw ValidationException::withMessages([$field => "Passport #{$cleared->entry_no} on this entry is cleared on {$cleared->clearance_no}. The super admin cancels that clearance first."]);
+        }
+        // Money belongs to the reference: a receipt without passports may still pay a cleared one.
+        if ($entry instanceof CashReceipt && $entry->party_id !== null) {
+            $passports = PassportEntry::withTrashed()->where('reference_id', $entry->party_id)->whereNotNull('clearance_id')->get();
+            $without = $passports->isEmpty() ? [] : ReferenceMoney::of([$entry->party_id], $entry->id)->approved;
+            foreach ($passports as $p) {
+                if ((float) PassportMoney::cost($p) - ($without[$p->id] ?? 0) > 0.004) {
+                    throw ValidationException::withMessages([$field => "Passport #{$p->entry_no} is cleared and this money pays for it. The super admin cancels that clearance first."]);
+                }
+            }
         }
     }
 }

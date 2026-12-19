@@ -158,20 +158,6 @@ class StoreCashReceiptRequest extends FormRequest
     public function after(): array
     {
         return [function (Validator $validator) {
-            // A new receipt includes every part-paid passport of the party (this country) until
-            // it is paid off (user, 2026-12-05).
-            if ($validator->errors()->isNotEmpty() || ! $this->takesPassports() || $this->receipt() !== null) {
-                return;
-            }
-            $companies = is_array($this->input('companies')) ? $this->input('companies') : [];
-            $ids = array_map('intval', array_merge([], ...array_map(fn ($line) => (array) ($line['passport_ids'] ?? []), $companies)));
-            $missing = PassportPricing::openPartPaid((int) $this->input('party_id'), (string) $this->input('country_code'))
-                ->reject(fn (PassportEntry $p) => in_array($p->id, $ids, true));
-            if ($missing->isNotEmpty()) {
-                $validator->errors()->add('companies', 'Part-paid passports are included on every receipt until they are paid off: tick #'
-                    .$missing->sortBy('entry_no')->pluck('entry_no')->implode(', #').'.');
-            }
-        }, function (Validator $validator) {
             $companies = $this->input('companies');
             if ($validator->errors()->isNotEmpty() || ! $this->takesPassports() || ! is_array($companies) || $companies === []) {
                 return;
@@ -191,7 +177,7 @@ class StoreCashReceiptRequest extends FormRequest
                 ->keyBy('id');
             $paidElsewhere = self::paidOffElsewhere($ids, $receiptId);
             $dues = PassportPricing::dues($ids, $receiptId);
-            // Cost - paid (the whole price): more than what is due now means steps still to do.
+            // Cost - paid (the whole price).
             $balances = PassportMoney::balances($ids, $receiptId);
             $onThisReceipt = $receiptId
                 ? DB::table('cash_receipt_passports')->where('cash_receipt_id', $receiptId)->pluck('passport_entry_id')->flip()
@@ -214,11 +200,6 @@ class StoreCashReceiptRequest extends FormRequest
                         $paidElsewhere->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid on {$paidElsewhere->get($passport->id)}.",
                         // Paid off in parts: other receipts already cover its price.
                         ($dues[$passport->id] ?? null) !== null && $dues[$passport->id] <= 0.004 && ($balances[$passport->id] ?? 0) <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} is already fully paid.",
-                        // Step payments: only what its done steps cost is received.
-                        ($dues[$passport->id] ?? null) !== null && $dues[$passport->id] <= 0.004 && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has nothing due now: its done steps are paid. The next step's amount is due once that step is done.",
-                        // Full payment pays off the whole price: not while steps are still to come.
-                        (bool) $line['is_full_payment'] && $passport->current_return_id === null && ($dues[$passport->id] ?? null) !== null
-                            && ($balances[$passport->id] ?? 0) - $dues[$passport->id] > 0.004 => "Passport #{$passport->entry_no} still has steps to come, so it cannot be paid in full yet. Use Part payment for what is due now (৳ ".number_format((float) $dues[$passport->id], 2).').',
                         // Money is received only against a price: the company's standard rate or the party's rate.
                         $passport->price === null && $passport->current_return_id === null && ! $onThisReceipt->has($passport->id) => "Passport #{$passport->entry_no} has no price. The Accounts & Finance Head sets the company's standard rate or this party's rate first.",
                         default => null,
@@ -228,7 +209,7 @@ class StoreCashReceiptRequest extends FormRequest
                     }
                 }
 
-                // A part payment shares out over the ticked passports' dues (equally, none over
+                // A part payment shares out over the ticked passports' dues (in order, none over
                 // its due): more than they owe has nowhere to go.
                 $lineDues = array_intersect_key($dues, array_flip(array_map('intval', $line['passport_ids'])));
                 if (! $line['is_full_payment'] && ! in_array(null, $lineDues, true)

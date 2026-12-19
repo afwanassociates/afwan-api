@@ -144,8 +144,12 @@ class StepCharges
                 : StepRate::query()->create(['party_id' => $referenceId, 'company_id' => $companyId, ...$values]);
         }
         $this->forget();
+        $returned = $updateExisting ? $this->updateReturned($referenceId, $companyId) : 0;
+        // The ledger charges each done step: its lines follow the amounts.
+        PassportLedger::syncAll(PassportEntry::withTrashed()->where('reference_id', $referenceId)
+            ->when($companyId, fn ($q, int $id) => $q->where('company_id', $id)));
 
-        return ['returned' => $updateExisting ? $this->updateReturned($referenceId, $companyId) : 0];
+        return ['returned' => $returned];
     }
 
     /** Forget the loaded amounts (after a change). */
@@ -156,13 +160,16 @@ class StepCharges
 
     /**
      * What a passport that reached $reached owes for its steps (null: no price and no amounts):
-     * the amounts of the steps done, the whole price once its flight is done or when the
-     * reference has no step amounts.
+     * the amounts of the steps done, the whole price once its flight is done. A reference
+     * without step amounts owes the whole price once fit, nothing before (user, 2026-12-19).
      *
      * @param  array<string, float>|null  $amounts
      */
     public function owedFor(?float $price, ?array $amounts, ?string $reached): ?float
     {
+        if ($amounts === null && $reached === null) {
+            return $price === null ? null : 0.0;
+        }
         if ($amounts === null || $reached === self::LAST) {
             return $price;
         }
@@ -199,6 +206,43 @@ class StepCharges
             $this->amounts($passport->reference_id, $passport->company_id),
             $this->reached($passport->current_stage, $passport->stage_status),
         );
+    }
+
+    /**
+     * What a passport owes now, by step (its sum is dueCost; null: no price): each done step's
+     * amount, Flight the rest of the price. Without step amounts the whole price is owed at Fit.
+     *
+     * @return array<string, float>|null step => amount (only steps owing something)
+     */
+    public function breakdown(PassportEntry $passport): ?array
+    {
+        $total = $this->dueCost($passport);
+        if ($total === null) {
+            return null;
+        }
+        $left = round($total, 2);
+        $reached = $this->reachedOf($passport);
+        $amounts = $this->amounts($passport->reference_id, $passport->company_id);
+        $steps = [];
+        $last = 'medical';
+        foreach ($amounts ?? [] as $step => $amount) {
+            if (! $this->done($reached, $step)) {
+                continue;
+            }
+            $last = $step;
+            $take = round(min($left, $amount), 2);
+            if ($take > 0) {
+                $steps[$step] = $take;
+                $left = round($left - $take, 2);
+            }
+        }
+        if ($left > 0.004) {
+            // The flight's rest; else a locked return charge over the amounts now.
+            $key = $amounts !== null && $reached === self::LAST ? self::LAST : $last;
+            $steps[$key] = round(($steps[$key] ?? 0) + $left, 2);
+        }
+
+        return $steps;
     }
 
     /**

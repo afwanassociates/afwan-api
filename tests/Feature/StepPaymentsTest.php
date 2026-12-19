@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Models\User;
+use App\Support\PassportLedger;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
@@ -62,19 +63,16 @@ describe('step payments', function () {
             ->and($passports[$this->medical->id])->toMatchArray(['due' => 0.0, 'step' => 'Before fit', 'can_tick' => false]);
     });
 
-    it('receives only what is due now, and no full payment while steps are to come', function () {
-        ($this->receipt)([$this->fit->id], 150000)->assertUnprocessable()
-            ->assertJsonValidationErrors(['companies.0.amount' => 'More than the ticked passports owe (৳ 100,000.00)']);
-        ($this->receipt)([$this->medical->id], 1000)->assertUnprocessable()
-            ->assertJsonValidationErrors(['companies.0.passport_ids' => 'has nothing due now']);
-        ($this->receipt)([$this->calling->id], 250000, true)->assertUnprocessable()
-            ->assertJsonValidationErrors(['companies.0.passport_ids' => 'cannot be paid in full yet']);
-
-        ($this->receipt)([$this->fit->id], 100000)->assertCreated();
-        ($this->receipt)([$this->fit->id], 1000)->assertUnprocessable()
-            ->assertJsonValidationErrors(['companies.0.passport_ids' => 'has nothing due now']);
-        // The flown passport is paid off in full.
-        ($this->receipt)([$this->flown->id], 800000, true)->assertCreated();
+    it('takes more than is due now: it pays the other passports, then stays as an advance', function () {
+        // Owed now: 1,00,000 + 2,50,000 + 8,00,000 + 1,00,000 = 12,50,000.
+        ($this->receipt)([$this->fit->id], 150000)->assertCreated();
+        $dues = fn () => collect($this->getJson("/api/accounts/parties/{$this->party->id}/passports")->json('data.0.passports'))->keyBy('id');
+        // Fit first, the oldest entry first: 50,000 left pays the next one's Fit.
+        expect((float) $dues()[$this->fit->id]['due'])->toBe(0.0)
+            ->and((float) $dues()[$this->calling->id]['due'])->toBe(200000.0);
+        ($this->receipt)([$this->flown->id, $this->medical->id], 1150000)->assertCreated();
+        expect($dues()->sum('due'))->toEqual(0);
+        $this->getJson("/api/accounts/parties/{$this->party->id}/passports")->assertOk();
     });
 
     it('lists the payment report with due now beside the whole due', function () {
@@ -106,12 +104,14 @@ describe('step payments', function () {
             ->and($row['steps']['flight'])->toMatchArray(['qty' => 1, 'rate' => 250000.0, 'total' => 250000.0])
             // Total due: only passports at Fit, Calling or Visa done (the flown one's 8,00,000 is
             // in the Flight column only).
-            ->and($row)->toMatchArray(['total' => 1250000.0, 'paid' => 350000.0, 'waiting' => 350000.0, 'due' => 100000.0, 'ahead' => 0.0]);
-        expect($response->json('totals.due'))->toEqual(100000);
+            ->and($row)->toMatchArray(['total' => 1250000.0, 'paid' => 350000.0, 'waiting' => 350000.0, 'due' => 200000.0, 'ahead' => 0.0]);
+        // Fit first: 1,00,000 each for fit, calling and flown, then 50,000 of fitOnly's. Still due:
+        // calling's 1,50,000 and fitOnly's 50,000.
+        expect($response->json('totals.due'))->toEqual(200000);
     });
 
-    it('works out the step report due per passport: one paid more does not pay another', function () {
-        // Both fit passports pay their Fit, then Fit is lowered to 80,000: each is 20,000 ahead.
+    it('lets what is over on one passport pay the others', function () {
+        // Both fit passports pay their Fit, then Fit is lowered to 80,000: 40,000 over.
         ($this->receipt)([$this->fit->id, $this->fitOnly->id], 200000)->assertCreated();
         Sanctum::actingAs($this->head);
         $this->putJson('/api/payment-report/step-rates', [
@@ -120,13 +120,15 @@ describe('step payments', function () {
         ])->assertOk();
 
         $row = $this->getJson('/api/payment-report/steps?country_code=MY')->assertOk()->json('data.0');
-        // Owed: 80,000 × 2 + 2,30,000 + 8,00,000; the calling and flown passports still owe all of
-        // theirs. Total due leaves out the flown passport (8,00,000); the step cells show it all.
-        expect($row)->toMatchArray(['total' => 1190000.0, 'paid' => 200000.0, 'due' => 230000.0, 'ahead' => 40000.0])
-            ->and(collect($row['steps'])->sum('due'))->toEqual(1030000)
-            ->and($row['steps']['medical'])->toMatchArray(['total' => 320000.0, 'paid' => 160000.0, 'due' => 160000.0]);
-        // The step cells add up to the payment report's due now.
-        expect($this->getJson('/api/payment-report?country_code=MY')->json('summary.due_now'))->toEqual(1030000);
+        // Owed: 80,000 × 2 + 2,30,000 + 8,00,000 = 11,90,000; all of the 2,00,000 counts.
+        expect($row)->toMatchArray(['total' => 1190000.0, 'paid' => 200000.0, 'ahead' => 0.0])
+            ->and(collect($row['steps'])->sum('due'))->toEqual(990000)
+            ->and($row['steps']['medical'])->toMatchArray(['total' => 320000.0, 'paid' => 200000.0, 'due' => 120000.0]);
+        // The step cells add up to the payment report's due now, and to the ledger.
+        expect($this->getJson('/api/payment-report?country_code=MY')->json('summary.due_now'))->toEqual(990000);
+        approveAllAccountsEntries();
+        PassportLedger::syncAll();
+        expect($this->getJson("/api/accounts/parties/{$this->party->id}/ledger")->json('closing_balance'))->toEqual(990000);
     });
 
     it('keeps the step amounts apart from the party rate, for all its companies, within the price, and removable', function () {

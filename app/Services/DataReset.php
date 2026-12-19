@@ -6,7 +6,6 @@ use App\Console\Commands\ResetBusinessData;
 use App\Models\PartyTransaction;
 use App\Models\PassportEntry;
 use App\Models\User;
-use App\Support\LocalDate;
 use App\Support\PassportLedger;
 use App\Support\PassportPricing;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -168,21 +167,17 @@ class DataReset
     }
 
     /**
-     * One receivable line per priced passport not returned (PassportLedger::sync), dated the day
-     * the passport was entered, as when it was first priced. Returns how many lines it made.
+     * The passports' step lines on their references' ledgers (PassportLedger::sync), dated the
+     * day each step was done. Returns how many lines there are.
      */
     protected function rebuildPassportPriceLines(): int
     {
-        $count = 0;
         PassportEntry::query()->whereNotNull('price')->whereNull('current_return_id')->with('company')
-            ->each(function (PassportEntry $passport) use (&$count) {
+            ->each(function (PassportEntry $passport) {
                 PassportLedger::sync($passport);
-                PartyTransaction::query()->where('passport_entry_id', $passport->id)
-                    ->update(['date' => $passport->created_at->copy()->setTimezone(LocalDate::timezone())->toDateString()]);
-                $count++;
             });
 
-        return $count;
+        return PartyTransaction::query()->whereNotNull('passport_entry_id')->count();
     }
 
     /**
@@ -380,11 +375,10 @@ class DataReset
             if (in_array('cash_receipt_passports', $tables, true)) {
                 PassportPricing::fillMissingShares();
             }
-            // A priced passport the backup has no price line for (priced after the backup): its line.
+            // The passports' step lines, as their steps are now (a backup from before step lines
+            // has the whole price instead).
             if (in_array('party_transactions', $tables, true)) {
-                PassportEntry::query()->whereNotNull('price')->whereNull('current_return_id')
-                    ->whereNotIn('id', DB::table('party_transactions')->whereNotNull('passport_entry_id')->select('passport_entry_id'))
-                    ->with('company')->each(fn (PassportEntry $passport) => PassportLedger::sync($passport));
+                PassportLedger::syncAll();
             }
 
             return $counts;

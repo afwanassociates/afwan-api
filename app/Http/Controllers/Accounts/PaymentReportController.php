@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Accounts;
 
 use App\Enums\ApprovalStatus;
+use App\Enums\BusinessType;
 use App\Http\Controllers\Controller;
 use App\Models\Clearance;
 use App\Models\Company;
@@ -12,6 +13,7 @@ use App\Models\PassportEntry;
 use App\Support\PassportMoney;
 use App\Support\PassportPricing;
 use App\Support\PassportSearch;
+use App\Support\ReferenceMoney;
 use App\Support\StepCharges;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,9 +35,9 @@ use Illuminate\Validation\Rule;
  * - each reference's receipts, one amount each (the page shows money per party
  *   and company only, not per passport: user, 2026-12-06);
  * - each passport with its status, price, due and the receipts behind it. A
- *   company line pays one amount for several passports, so a passport's amount
- *   is its share of that line, split by the passports' prices (evenly while one
- *   has no price).
+ *   receipt belongs to the reference, not to single passports (user, 2026-12-19): a
+ *   passport's amount is the part of that money paying for it, step by step
+ *   (App\Support\ReferenceMoney); what no passport owes yet is the reference's advance.
  *
  * Step payments (App\Support\StepCharges, user 2026-12-10): due_now is what its done steps
  * cost less what was paid and waits (never below 0); due is what is left of the whole price.
@@ -67,6 +69,11 @@ class PaymentReportController extends Controller
 
     private StepCharges $steps;
 
+    private ReferenceMoney $money;
+
+    /** @var array<int, string> passport id => payment status */
+    private array $statuses = [];
+
     public function __invoke(Request $request, Workflow $workflow, StepCharges $steps): JsonResponse
     {
         $this->steps = $steps;
@@ -79,14 +86,19 @@ class PaymentReportController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:300'],
         ]);
         $wanted = $filters['status'] ?? null;
-        $statusSql = self::statusSql();
         $base = $this->filtered($filters);
+        // The references' money placed on their passports, and each passport's status by it.
+        $light = (clone $base)->get(['passport_entries.id', 'passport_entries.reference_id', 'passport_entries.company_id', 'passport_entries.price',
+            'passport_entries.current_stage', 'passport_entries.stage_status', 'passport_entries.current_return_id', 'passport_entries.return_charge', 'passport_entries.return_step']);
+        $this->money = ReferenceMoney::of($light->pluck('reference_id')->unique()->map(fn ($id) => (int) $id)->values()->all());
+        $this->statuses = $this->statuses($light);
+        $onlyCompany = $filters['company_id'] ?? null;
+        $paidByCompany = $this->paidByCompany($light->pluck('reference_id')->unique()->values()->all());
 
         // References with a passport matching every filter (status too).
         $page = Party::query()
-            ->whereIn('id', (clone $base)
-                ->when($wanted, fn (Builder $q, string $s) => $q->whereRaw("{$statusSql} = ?", [$s]))
-                ->select('passport_entries.reference_id'))
+            ->whereIn('id', $light->when($wanted, fn (Collection $c, string $s) => $c->filter(fn (PassportEntry $p) => $this->statuses[$p->id] === $s))
+                ->pluck('reference_id')->unique()->values())
             ->orderBy('name')
             ->orderBy('id')
             ->paginate($filters['per_page'] ?? 20, ['id', 'code', 'name', 'kind', 'mobile'])
@@ -97,7 +109,6 @@ class PaymentReportController extends Controller
         $passports = (clone $base)
             ->whereIn('passport_entries.reference_id', $referenceIds)
             ->select('passport_entries.*')
-            ->selectRaw("{$statusSql} as payment_status")
             ->with(['company' => fn ($q) => $q->select('id', 'name', 'country_code', 'rate')])
             ->orderBy('passport_entries.entry_no')
             ->get();
@@ -108,7 +119,6 @@ class PaymentReportController extends Controller
             'refunded' => PassportMoney::refundedOf($passports->pluck('id')->all()),
             'clearances' => Clearance::query()->whereIn('id', $passports->pluck('clearance_id')->filter()->unique()->values())->pluck('clearance_no', 'id'),
         ];
-        $moveAmounts = $this->moveAmounts($referenceIds);
         $lines = $this->lineAmounts(fn (QueryBuilder $q) => $q->whereIn('r.party_id', $referenceIds)
             ->when($filters['company_id'] ?? null, fn (QueryBuilder $q, int $id) => $q->where('l.company_id', $id)))
             ->groupBy(fn (object $row) => "{$row->party_id}-{$row->company_id}");
@@ -116,12 +126,12 @@ class PaymentReportController extends Controller
         $referenceRates = PartyCompanyRate::query()->whereIn('party_id', $referenceIds)->get()
             ->keyBy(fn (PartyCompanyRate $r) => "{$r->party_id}-{$r->company_id}");
 
-        $data = $page->getCollection()->map(function (Party $reference) use ($passports, $receipts, $extras, $moveAmounts, $lines, $partyReceipts, $referenceRates, $wanted, $workflow) {
+        $data = $page->getCollection()->map(function (Party $reference) use ($passports, $receipts, $extras, $paidByCompany, $onlyCompany, $lines, $partyReceipts, $referenceRates, $wanted, $workflow) {
             $mine = $passports->where('reference_id', $reference->id);
             $mineRows = $mine->map(fn (PassportEntry $p) => $this->passportRow($p, $receipts, $extras, $workflow));
 
             $companies = $mine->groupBy('company_id')
-                ->map(function (Collection $rows, int|string $companyId) use ($reference, $receipts, $extras, $moveAmounts, $lines, $referenceRates, $wanted, $workflow) {
+                ->map(function (Collection $rows, int|string $companyId) use ($reference, $receipts, $extras, $paidByCompany, $lines, $referenceRates, $wanted, $workflow) {
                     $all = $rows->map(fn (PassportEntry $p) => $this->passportRow($p, $receipts, $extras, $workflow))->values();
                     $listed = $wanted ? $all->where('status', $wanted)->values() : $all;
                     if ($listed->isEmpty()) {
@@ -129,8 +139,8 @@ class PaymentReportController extends Controller
                     }
                     $company = $rows->first()->company;
                     $amounts = self::amounts($lines->get("{$reference->id}-{$companyId}", collect()));
-                    // Money moved to or from this company's passports (approved moves).
-                    $amounts['paid_amount'] = round($amounts['paid_amount'] + (float) ($moveAmounts["{$reference->id}-{$companyId}"] ?? 0), 2);
+                    // The reference's money that pays for this company's passports.
+                    $amounts = [...$amounts, ...($paidByCompany["{$reference->id}-{$companyId}"] ?? ['paid_amount' => 0.0, 'pending_amount' => 0.0])];
                     $own = $referenceRates->get("{$reference->id}-{$companyId}");
 
                     return [
@@ -152,6 +162,10 @@ class PaymentReportController extends Controller
                 ->sortBy(fn (array $c) => mb_strtolower((string) $c['company']['name']))
                 ->values();
 
+            // Money no passport owes yet (all the reference's companies, so not under one company).
+            $advance = $onlyCompany ? 0.0 : round($this->money->advance[$reference->id] ?? 0, 2);
+            $advanceWaiting = $onlyCompany ? 0.0 : round(($this->money->advanceAll[$reference->id] ?? 0) - $advance, 2);
+
             return [
                 'reference' => [
                     'id' => $reference->id,
@@ -161,8 +175,9 @@ class PaymentReportController extends Controller
                     'mobile' => $reference->mobile,
                 ],
                 'counts' => self::counts($mineRows),
-                'paid_amount' => round($companies->sum('paid_amount'), 2),
-                'pending_amount' => round($companies->sum('pending_amount'), 2),
+                'paid_amount' => round($companies->sum('paid_amount') + $advance, 2),
+                'pending_amount' => round($companies->sum('pending_amount') + $advanceWaiting, 2),
+                'advance' => round($advance + $advanceWaiting, 2),
                 'price_total' => round($companies->sum('price_total'), 2),
                 'due' => self::sumKnown($companies->pluck('due')),
                 'due_now' => self::sumKnown($companies->pluck('due_now')),
@@ -175,7 +190,7 @@ class PaymentReportController extends Controller
 
         return response()->json([
             'data' => $data->values()->all(),
-            'summary' => $this->summary($base),
+            'summary' => $this->summary($base, $light, $paidByCompany, $onlyCompany !== null),
             'filters' => [
                 'reference' => $this->filterReference($filters['reference_id'] ?? null),
                 'company' => isset($filters['company_id'])
@@ -199,16 +214,15 @@ class PaymentReportController extends Controller
     private function passportRow(PassportEntry $p, Collection $receipts, array $extras, Workflow $workflow): array
     {
         $list = $receipts->get($p->id, collect())->values();
-        $approved = ApprovalStatus::Approved->value;
         $moved = $extras['moved'][$p->id] ?? 0.0;
         $refunded = $extras['refunded'][$p->id] ?? 0.0;
-        // Paid: approved receipts and moves, less refunds paid back.
-        $paid = round($list->where('status', $approved)->sum('share') + $moved - $refunded, 2);
-        $pending = round($list->where('status', '!=', $approved)->sum('share'), 2);
+        // Its part of the reference's money: approved, and waiting for approval.
+        $paid = round($this->money->approved[$p->id] ?? 0, 2);
+        $pending = round(($this->money->all[$p->id] ?? 0) - $paid, 2);
         $price = PassportMoney::cost($p);
         $due = $price === null ? null : round($price - $paid - $pending, 2);
         $owed = $this->steps->dueCost($p);
-        $status = $p->getAttribute('payment_status');
+        $status = $this->statuses[$p->id];
 
         return [
             'id' => $p->id,
@@ -270,95 +284,73 @@ class PaymentReportController extends Controller
     }
 
     /**
-     * Status counts over the filtered passports, and the amounts their references
-     * paid for their companies.
+     * Status counts over the filtered passports, and the money of their references.
      *
      * @param  Builder<PassportEntry>  $base
+     * @param  Collection<int, PassportEntry>  $passports  the filtered passports
+     * @param  array<string, array{paid_amount: float, pending_amount: float}>  $paidByCompany
      * @return array<string, int|float|null>
      */
-    private function summary(Builder $base): array
+    private function summary(Builder $base, Collection $passports, array $paidByCompany, bool $oneCompany): array
     {
-        $statusSql = self::statusSql();
-        $statuses = (clone $base)->toBase()->selectRaw("{$statusSql} as s, count(*) as n")->groupBy('s')->pluck('n', 's');
-
-        // The receipts' lines for a (reference, company) pair the filtered passports have.
+        $statuses = $passports->countBy(fn (PassportEntry $p) => $this->statuses[$p->id]);
+        // The (reference, company) pairs the filtered passports have.
         $pairs = (clone $base)
             ->whereColumn('passport_entries.reference_id', 'r.party_id')
             ->whereColumn('passport_entries.company_id', 'l.company_id')
             ->toBase();
-
         $amounts = self::amounts($this->lineAmounts(fn (QueryBuilder $q) => $q->whereExists($pairs)));
-        // Approved moves to or from the filtered passports (0 over a whole party).
-        $amounts['paid_amount'] = round($amounts['paid_amount'] + (float) DB::table('payment_move_lines as ml')
-            ->join('payment_moves as mm', 'mm.id', '=', 'ml.payment_move_id')
-            ->where('mm.status', ApprovalStatus::Approved->value)
-            ->whereIn('ml.passport_entry_id', (clone $base)->select('passport_entries.id'))
-            ->sum('ml.amount'), 2);
-        $prices = (clone $base)->toBase()
-            ->selectRaw('sum(case when current_return_id is null then coalesce(price, 0) else coalesce(return_charge, 0) end) as total')
-            ->selectRaw('sum(case when current_return_id is null and price is null then 1 else 0 end) as no_price')
-            ->first();
-        $priceTotal = round((float) ($prices->total ?? 0), 2);
-        $due = (clone $base)->toBase()
-            ->leftJoinSub(PassportPricing::shares(), 'sh', 'sh.passport_entry_id', '=', 'passport_entries.id')
-            ->selectRaw('sum(case when passport_entries.current_return_id is not null then coalesce(passport_entries.return_charge, 0) - coalesce(sh.paid, 0)'
-                .' when passport_entries.price is not null then passport_entries.price - coalesce(sh.paid, 0) else 0 end) as due')
-            ->selectRaw('sum(case when passport_entries.current_return_id is not null or passport_entries.price is not null then 1 else 0 end) as known')
-            ->first();
+        $mine = collect($paidByCompany)->only($passports->map(fn (PassportEntry $p) => "{$p->reference_id}-{$p->company_id}")->unique()->all());
+        $advance = $oneCompany ? 0.0 : array_sum($this->money->advance);
+        $advanceWaiting = $oneCompany ? 0.0 : array_sum($this->money->advanceAll) - $advance;
 
-        $returnedPaid = (clone $base)->toBase()
-            ->whereNotNull('passport_entries.current_return_id')
-            ->joinSub(PassportPricing::shares(), 'sh', 'sh.passport_entry_id', '=', 'passport_entries.id')
-            // Money over the return charge: the party's credit.
-            ->whereRaw('coalesce(sh.paid, 0) - coalesce(passport_entries.return_charge, 0) > 0.004')
-            ->selectRaw('count(*) as n, sum(coalesce(sh.paid, 0) - coalesce(passport_entries.return_charge, 0)) as credit')
-            ->first();
+        $costs = $passports->map(fn (PassportEntry $p) => [
+            'cost' => PassportMoney::cost($p),
+            'owed' => $this->steps->dueCost($p),
+            'paid' => $this->money->all[$p->id] ?? 0.0,
+            'returned' => $p->current_return_id !== null,
+        ]);
+        $known = $costs->filter(fn (array $c) => $c['cost'] !== null);
+        // Money over the return charge: the party's credit.
+        $credit = $known->filter(fn (array $c) => $c['returned'] && $c['paid'] - $c['cost'] > 0.004);
 
         return [
             'total' => (int) collect(self::STATUSES)->sum(fn (string $s) => (int) ($statuses[$s] ?? 0)),
             ...collect(self::STATUSES)->mapWithKeys(fn (string $s) => [$s => (int) ($statuses[$s] ?? 0)])->all(),
             'returned' => (int) ($statuses[self::RETURNED] ?? 0),
-            'returned_paid' => (int) ($returnedPaid->n ?? 0),
-            'returned_credit' => round((float) ($returnedPaid->credit ?? 0), 2),
+            'returned_paid' => $credit->count(),
+            'returned_credit' => round((float) $credit->sum(fn (array $c) => $c['paid'] - $c['cost']), 2),
             ...$amounts,
-            'price_total' => $priceTotal,
-            'no_price' => (int) ($prices->no_price ?? 0),
-            'due' => (int) ($due->known ?? 0) > 0 ? round((float) $due->due, 2) : null,
-            'due_now' => $this->dueNowTotal($base),
+            'paid_amount' => round((float) $mine->sum('paid_amount') + $advance, 2),
+            'pending_amount' => round((float) $mine->sum('pending_amount') + $advanceWaiting, 2),
+            'advance' => round($advance + $advanceWaiting, 2),
+            'price_total' => round((float) $known->sum('cost'), 2),
+            'no_price' => $costs->count() - $known->count(),
+            'due' => $known->isEmpty() ? null : round((float) $known->sum(fn (array $c) => $c['cost'] - $c['paid']), 2),
+            'due_now' => $known->isEmpty() ? null : round((float) $known->sum(fn (array $c) => max(0.0, $c['owed'] - $c['paid'])), 2),
         ];
     }
 
-    /** What the filtered passports' done steps cost, less what was paid (each never below 0). */
-    private function dueNowTotal(Builder $base): ?float
-    {
-        $ids = (clone $base)->pluck('passport_entries.id')->all();
-        $dues = collect(PassportMoney::duesNow($ids))->filter(fn (?float $d) => $d !== null);
-
-        return $dues->isEmpty() ? null : round((float) $dues->sum(fn (float $d) => max(0.0, $d)), 2);
-    }
-
     /**
-     * Approved moves per "party-company": money moved to (+) or from (-) its passports.
+     * Per "reference-company": its passports' part of the reference's money (every passport of
+     * the company, deleted ones too, whatever the search).
      *
-     * @param  list<int>  $partyIds
-     * @return array<string, float>
+     * @param  list<int>  $referenceIds
+     * @return array<string, array{paid_amount: float, pending_amount: float}>
      */
-    private function moveAmounts(array $partyIds): array
+    private function paidByCompany(array $referenceIds): array
     {
-        if ($partyIds === []) {
-            return [];
-        }
+        return PassportEntry::withTrashed()->whereIn('reference_id', $referenceIds)
+            ->get(['id', 'reference_id', 'company_id'])
+            ->groupBy(fn (PassportEntry $p) => "{$p->reference_id}-{$p->company_id}")
+            ->map(function (Collection $rows) {
+                $paid = (float) $rows->sum(fn (PassportEntry $p) => $this->money->approved[$p->id] ?? 0);
 
-        return DB::table('payment_move_lines as ml')
-            ->join('payment_moves as mm', 'mm.id', '=', 'ml.payment_move_id')
-            ->join('passport_entries as pe', 'pe.id', '=', 'ml.passport_entry_id')
-            ->where('mm.status', ApprovalStatus::Approved->value)
-            ->whereIn('mm.party_id', $partyIds)
-            ->groupBy('mm.party_id', 'pe.company_id')
-            ->selectRaw('mm.party_id, pe.company_id, sum(ml.amount) as amount')
-            ->get()
-            ->mapWithKeys(fn (object $r) => ["{$r->party_id}-{$r->company_id}" => (float) $r->amount])
-            ->all();
+                return [
+                    'paid_amount' => round($paid, 2),
+                    'pending_amount' => round((float) $rows->sum(fn (PassportEntry $p) => $this->money->all[$p->id] ?? 0) - $paid, 2),
+                ];
+            })->all();
     }
 
     /**
@@ -460,13 +452,16 @@ class PaymentReportController extends Controller
         }
 
         return DB::table('cash_receipts as r')
-            ->join('cash_receipt_lines as l', 'l.cash_receipt_id', '=', 'r.id')
+            // Receipts name no company now: the whole receipt (left out when filtered by company).
+            ->leftJoin('cash_receipt_lines as l', 'l.cash_receipt_id', '=', 'r.id')
             ->whereIn('r.party_id', $partyIds)
+            ->where('r.business_type', BusinessType::Recruitment->value)
+            ->where('r.status', '!=', ApprovalStatus::Cancelled->value)
             ->when($companyId, fn (QueryBuilder $q, int $id) => $q->where('l.company_id', $id))
-            ->groupBy('r.id', 'r.party_id', 'r.receipt_no', 'r.date', 'r.status')
+            ->groupBy('r.id', 'r.party_id', 'r.receipt_no', 'r.date', 'r.status', 'r.amount')
             ->orderByDesc('r.date')
             ->orderByDesc('r.id')
-            ->selectRaw('r.id, r.party_id, r.receipt_no, r.date, r.status, sum(l.amount) as amount, max(l.is_full_payment) as is_full_payment')
+            ->selectRaw('r.id, r.party_id, r.receipt_no, r.date, r.status, coalesce(sum(l.amount), r.amount) as amount, coalesce(max(l.is_full_payment), 0) as is_full_payment')
             ->get()
             ->groupBy('party_id')
             ->map(fn (Collection $rows) => $rows->map(fn (object $r) => [
@@ -518,32 +513,35 @@ class PaymentReportController extends Controller
     }
 
     /**
-     * The payment status of passport_entries.id in SQL (as PartyPassportsController): paid when
-     * an approved receipt paid it off, or its approved receipts cover the price; pending while
-     * the receipt doing so waits for approval.
+     * The payment status of each passport: paid when an approved receipt marked it fully paid or
+     * the reference's approved money covers its price; pending while that waits for approval.
+     *
+     * @param  Collection<int, PassportEntry>  $passports
+     * @return array<int, string>
      */
-    private static function statusSql(): string
+    private function statuses(Collection $passports): array
     {
-        $has = fn (string $extra) => 'exists (select 1 from cash_receipt_passports crp'
-            .' join cash_receipt_lines l on l.id = crp.cash_receipt_line_id'
-            .' join cash_receipts r on r.id = crp.cash_receipt_id'
-            ." where crp.passport_entry_id = passport_entries.id{$extra})";
-        $approved = ApprovalStatus::Approved->value;
+        // Passports on a line marked full payment: whether an approved receipt did it.
+        $full = DB::table('cash_receipt_passports as crp')
+            ->join('cash_receipt_lines as l', 'l.id', '=', 'crp.cash_receipt_line_id')
+            ->join('cash_receipts as r', 'r.id', '=', 'crp.cash_receipt_id')
+            ->where('l.is_full_payment', true)
+            ->get(['crp.passport_entry_id', 'r.status'])
+            ->groupBy('passport_entry_id')
+            ->map(fn (Collection $rows) => $rows->contains('status', ApprovalStatus::Approved->value));
 
-        // Settled: what its receipts paid covers the price (user, 2026-12-05), with or without
-        // a receipt marked full payment.
-        // Paid: receipts, approved moves and refunds (App\Support\PassportMoney).
-        $net = PassportMoney::paidSql('passport_entries.id');
-        $settled = "(passport_entries.price is not null and {$net} > 0.004 and passport_entries.price - {$net} <= 0.004)";
-        $waiting = $has(" and r.status != '{$approved}'");
+        return $passports->mapWithKeys(function (PassportEntry $p) use ($full) {
+            $price = $p->price !== null ? (float) $p->price : null;
+            $covers = fn (float $paid) => $price !== null && $paid > 0.004 && $price - $paid <= 0.004;
+            $all = $this->money->all[$p->id] ?? 0.0;
 
-        return '(case'
-            ." when passport_entries.current_return_id is not null then '".self::RETURNED."'"
-            .' when '.$has(" and l.is_full_payment = 1 and r.status = '{$approved}'")." then 'paid'"
-            ." when {$settled} and not {$waiting} then 'paid'"
-            .' when '.$has(' and l.is_full_payment = 1')." then 'pending'"
-            ." when {$settled} then 'pending'"
-            .' when '.$has('')." or {$net} > 0.004 then 'part_paid'"
-            ." else 'unpaid' end)";
+            return [$p->id => match (true) {
+                $p->current_return_id !== null => self::RETURNED,
+                $full->get($p->id) === true, $covers($this->money->approved[$p->id] ?? 0.0) => 'paid',
+                $full->has($p->id), $covers($all) => 'pending',
+                $all > 0.004 => 'part_paid',
+                default => 'unpaid',
+            }];
+        })->all();
     }
 }

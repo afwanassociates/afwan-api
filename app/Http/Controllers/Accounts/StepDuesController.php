@@ -2,10 +2,9 @@
 
 namespace App\Http\Controllers\Accounts;
 
-use App\Enums\ApprovalStatus;
 use App\Http\Controllers\Controller;
 use App\Models\PassportEntry;
-use App\Support\PassportMoney;
+use App\Support\ReferenceMoney;
 use App\Support\StepCharges;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,15 +21,14 @@ use Illuminate\Validation\Rule;
  *
  * - A step's total = passports done × its amount; Flight's = what is left of each flown
  *   passport's price (its rate when every flown passport has the same price).
- * - Paid = what was paid toward the row's passports (receipts, approved or waiting, moves,
- *   less refunds), filled step by step in order: Fit first, then Calling, Visa, Flight.
+ * - Paid = the reference's money (receipts, approved or waiting, less refunds) that pays for
+ *   the row's passports, filled step by step: Fit first, then Calling, Visa, Flight.
  * - A returned passport counts for the steps it had done (its charge); a passport not fit
  *   yet costs nothing yet.
- * - A reference without step amounts for the company owes each passport's whole price at
- *   once (has_steps false: no step split).
- * - Due and `ahead` are worked out per passport: money one passport paid more than its done
- *   steps cost (`ahead`: from before step payments, a lowered amount or a return) does not
- *   pay another one's due; it is moved or refunded first.
+ * - A reference without step amounts for the company owes each passport's whole price once it
+ *   is fit, nothing before (has_steps false: no step split).
+ * - Money belongs to the reference, not to single passports (user, 2026-12-19): what is over on
+ *   one passport pays the others. `ahead` is what nobody owes yet: its advance.
  */
 class StepDuesController extends Controller
 {
@@ -53,8 +51,10 @@ class StepDuesController extends Controller
             ->with(['reference:id,code,name,rl_number', 'company' => fn ($q) => $q->withTrashed()->select('id', 'name', 'country_code')])
             ->get(['id', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status', 'current_return_id', 'return_charge', 'return_step']);
         $ids = $passports->pluck('id')->all();
-        $paid = PassportMoney::paidOf($ids);
-        $waiting = $this->waiting($ids);
+        // The references' money placed on their passports, step by step (App\Support\ReferenceMoney).
+        $money = ReferenceMoney::of($passports->pluck('reference_id')->unique()->map(fn ($id) => (int) $id)->values()->all());
+        $paid = $money->all;
+        $waiting = collect($ids)->mapWithKeys(fn (int $id) => [$id => round(($money->all[$id] ?? 0) - ($money->approved[$id] ?? 0), 2)])->all();
 
         $rows = $passports->groupBy(fn (PassportEntry $p) => "{$p->reference_id}:{$p->company_id}")
             ->map(fn (Collection $group) => $this->row($group, $steps, $paid, $waiting))
@@ -62,6 +62,19 @@ class StepDuesController extends Controller
             ->filter(fn (array $row) => $row['steps']['medical']['qty'] > 0)
             ->sortBy(fn (array $row) => mb_strtolower($row['reference']['name'].' '.$row['company']['name']))
             ->values();
+        // What is left of a reference's money (its advance) shows once, on its first row.
+        $seen = [];
+        $rows = $rows->map(function (array $row) use ($money, &$seen) {
+            $id = $row['reference']['id'];
+            if (! isset($seen[$id])) {
+                $seen[$id] = true;
+                $all = max(0.0, $money->advanceAll[$id] ?? 0);
+                $row['ahead'] = round($row['ahead'] + $all, 2);
+                $row['waiting'] = round($row['waiting'] + max(0.0, $all - max(0.0, $money->advance[$id] ?? 0)), 2);
+            }
+
+            return $row;
+        });
 
         return response()->json([
             'steps' => collect(self::COLUMNS)->map(fn (string $label, string $key) => ['key' => $key, 'label' => $label])->values(),
@@ -105,7 +118,6 @@ class StepDuesController extends Controller
             $cost = (float) ($steps->dueCost($p) ?? 0);
             $own = (float) ($paid[$p->id] ?? 0);
             $owed += $cost;
-            // Each passport on its own: one paid more does not pay another (no paying ahead).
             // Total due counts only passports at Fit, Calling or Visa done (user, 2026-12-15):
             // not those not fit yet, nor flown ones (the Flight column shows theirs).
             $passportDue = max(0.0, $cost - max(0.0, $own));
@@ -160,28 +172,5 @@ class StepDuesController extends Controller
             'due' => round($due, 2),
             'ahead' => round($ahead, 2),
         ];
-    }
-
-    /**
-     * Receipt shares waiting for approval (pending or returned) per passport.
-     *
-     * @param  list<int>  $ids
-     * @return array<int, float>
-     */
-    private function waiting(array $ids): array
-    {
-        if ($ids === []) {
-            return [];
-        }
-
-        return DB::table('cash_receipt_passports as crp')
-            ->join('cash_receipts as r', 'r.id', '=', 'crp.cash_receipt_id')
-            ->whereIn('crp.passport_entry_id', $ids)
-            ->where('r.status', '!=', ApprovalStatus::Approved->value)
-            ->groupBy('crp.passport_entry_id')
-            ->selectRaw('crp.passport_entry_id, sum(crp.amount) as amount')
-            ->pluck('amount', 'passport_entry_id')
-            ->map(fn ($v) => round((float) $v, 2))
-            ->all();
     }
 }

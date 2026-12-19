@@ -63,13 +63,18 @@ class CashReceiptService
 
         return $this->cashBook->guarded(function () use ($receipt, $data, $user, $status) {
             $receipt->fill($this->attributes($data));
+            // The form names no passports (user, 2026-12-19): an older receipt keeps the ones it
+            // has while its party, country and amount stay; else the money is the reference's.
+            $keepsLines = ! array_key_exists('companies', $data) && ! $receipt->isDirty(['party_id', 'business_type', 'country_code', 'amount']);
             $this->checkLoanReturn($receipt);
             $receipt->updated_by = $user->id;
             $receipt->status = $status;
             $receipt->save();
 
             $this->syncLedgerLine($receipt, $user);
-            $this->syncLines($receipt, $data['companies'] ?? []);
+            if (! $keepsLines) {
+                $this->syncLines($receipt, $data['companies'] ?? []);
+            }
 
             return $receipt;
         }, asIfApproved: true);
@@ -176,8 +181,8 @@ class CashReceiptService
                 'amount' => $company['amount'],
                 'is_full_payment' => (bool) $company['is_full_payment'],
             ]);
-            // The line's amount, equally over its passports (none over its due).
-            $shares = PassportPricing::split((float) $company['amount'], array_intersect_key($dues, array_flip($passportIds)));
+            // The line's amount over its passports in order (none over what is left on it).
+            $shares = PassportPricing::fill((float) $company['amount'], array_intersect_key($dues, array_flip($passportIds)));
             $line->passports()->attach(array_combine($passportIds, array_map(
                 fn (int $id) => ['cash_receipt_id' => $receipt->id, 'amount' => $shares[$id] ?? 0],
                 $passportIds,

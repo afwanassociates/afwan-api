@@ -7,6 +7,7 @@ use App\Models\Clearance;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Support\PassportMoney;
+use App\Support\ReferenceMoney;
 use App\Support\StepCharges;
 use App\Support\Workflow;
 use Illuminate\Support\Collection;
@@ -61,7 +62,7 @@ class PartySettlement
             ->join('cash_receipts as r', 'r.id', '=', 'crp.cash_receipt_id')
             ->join('cash_receipt_lines as l', 'l.id', '=', 'crp.cash_receipt_line_id')
             ->whereIn('crp.passport_entry_id', $all)
-            ->selectRaw("crp.passport_entry_id, sum(case when r.status = '{$approved}' then crp.amount else 0 end) as approved")
+            ->select('crp.passport_entry_id')
             ->selectRaw("sum(case when r.status <> '{$approved}' then 1 else 0 end) as waiting")
             ->selectRaw("max(case when r.status = '{$approved}' and l.is_full_payment = 1 then 1 else 0 end) as full_marked")
             ->groupBy('crp.passport_entry_id')
@@ -81,7 +82,8 @@ class PartySettlement
             ->when($exceptMoveId, fn ($q, int $id) => $q->where('pm.id', '!=', $id))
             ->distinct()->pluck('pml.passport_entry_id')->flip();
         $moved = PassportMoney::movedOf($all);
-        $paid = PassportMoney::paidOf($all);
+        $money = ReferenceMoney::of([$party->id]);
+        $paid = $money->all;
         $clearances = Clearance::query()
             ->whereIn('id', $passports->pluck('clearance_id')->filter()->unique()->values())
             ->pluck('clearance_no', 'id');
@@ -95,7 +97,7 @@ class PartySettlement
         $steps = $this->workflow->recordStepKeys();
         $from = array_search(self::CLEAR_FROM, $steps, true);
 
-        return $passports->mapWithKeys(function (PassportEntry $p) use ($receipts, $refunds, $movesWaiting, $moved, $paid, $clearances, $openClearance, $steps, $from) {
+        return $passports->mapWithKeys(function (PassportEntry $p) use ($receipts, $refunds, $movesWaiting, $moved, $money, $paid, $clearances, $openClearance, $steps, $from) {
             $returned = $p->current_return_id !== null;
             $reached = $returned ? $p->return_step : $this->charges->reached($p->current_stage, $p->stage_status);
             $index = $reached === null ? false : array_search($reached, $steps, true);
@@ -103,7 +105,7 @@ class PartySettlement
             $cost = PassportMoney::cost($p);
             $netPaid = $paid[$p->id] ?? 0.0;
             $refunded = round((float) ($refunds[$p->id]->refunded ?? 0), 2);
-            $approvedPaid = round((float) ($receipts[$p->id]->approved ?? 0) + ($moved[$p->id] ?? 0) - $refunded, 2);
+            $approvedPaid = round($money->approved[$p->id] ?? 0.0, 2);
             $balance = $cost === null ? null : round($cost - $netPaid, 2);
             // Step payments: what its done steps cost, less what was paid (nothing is paid ahead).
             $owed = $this->charges->dueCost($p);

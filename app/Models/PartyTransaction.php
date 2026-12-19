@@ -12,8 +12,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * One line of a party ledger. Lines with a cash_receipt_id, cash_payment_id or
  * owner_loan_bill_id belong to that voucher and change only through it
  * (App\Services\CashReceiptService, App\Services\CashPaymentService,
- * App\Services\OwnerLoans). A line with a passport_entry_id is that passport's
- * price, kept by App\Support\PassportLedger.
+ * App\Services\OwnerLoans). A line with a passport_entry_id charges a step (step_key)
+ * that passport has done, kept by App\Support\PassportLedger.
  */
 #[Fillable(['date', 'type', 'amount', 'note'])]
 class PartyTransaction extends Model

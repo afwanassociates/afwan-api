@@ -7,7 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Party;
 use App\Models\PassportEntry;
 use App\Support\PassportMoney;
-use App\Support\PassportPricing;
+use App\Support\ReferenceMoney;
 use App\Support\StepCharges;
 use App\Support\Workflow;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,8 +35,8 @@ use Illuminate\Validation\Rule;
  * is the party's credit, to refund or move): it is left out of the counts and can be ticked
  * only while it owes that charge (or is already on the receipt being edited). A cleared
  * passport is never ticked.
- * On a new receipt (no receipt_id), part-paid passports are must_include: ticked and locked,
- * since every new receipt includes them until they are paid off (user, 2026-12-05).
+ * Money belongs to the reference (App\Support\ReferenceMoney, user 2026-12-19): what is paid
+ * toward each passport is its money placed step by step; meta.advance is what is left of it.
  */
 class PartyPassportsController extends Controller
 {
@@ -75,18 +75,13 @@ class PartyPassportsController extends Controller
 
         $paid = $payments->whereIn('cash_receipt_passports.passport_entry_id', $passports->pluck('id'))->get()->groupBy('passport_entry_id');
         // What other receipts paid toward each passport (its share of their lines).
-        $shares = PassportPricing::shares($receiptId)
-            ->whereIn('crp.passport_entry_id', $passports->pluck('id'))
-            ->pluck('paid', 'passport_entry_id');
+        $money = ReferenceMoney::of([$party->id], $receiptId);
+        $shares = $money->all;
         // Everything paid toward each (receipts, moves, refunds), for its status.
-        $net = PassportMoney::paidOf($passports->pluck('id')->all());
+        $net = $receiptId === null ? $shares : ReferenceMoney::of([$party->id])->all;
 
-        $mustInclude = $receiptId === null && $country !== null
-            ? PassportPricing::openPartPaid($party->id, $country)->keys()->flip()
-            : collect();
-
-        $groups = $passports->groupBy('company_id')->map(function (Collection $rows) use ($paid, $shares, $net, $receiptId, $workflow, $mustInclude, $steps) {
-            $list = $rows->map(function (PassportEntry $passport) use ($paid, $shares, $net, $receiptId, $workflow, $mustInclude, $steps) {
+        $groups = $passports->groupBy('company_id')->map(function (Collection $rows) use ($paid, $shares, $net, $receiptId, $workflow, $steps) {
+            $list = $rows->map(function (PassportEntry $passport) use ($paid, $shares, $net, $receiptId, $workflow, $steps) {
                 /** @var Collection<int, object> $receipts */
                 $receipts = $paid->get($passport->id, collect());
                 $full = $receipts->first(fn (object $r) => (bool) $r->is_full_payment);
@@ -101,13 +96,13 @@ class PartyPassportsController extends Controller
                     $full !== null && $full->status === ApprovalStatus::Approved->value => 'paid',
                     $settled && ! $waiting => 'paid',
                     $full !== null, $settled => 'pending',
-                    $receipts->isNotEmpty(), $netPaid > 0.004 => 'part_paid',
+                    $netPaid > 0.004 => 'part_paid',
                     default => 'unpaid',
                 };
                 $onThisReceipt = $receiptId !== null && $receipts->contains(fn (object $r) => (int) $r->id === $receiptId);
                 $paidOffElsewhere = $receipts->contains(fn (object $r) => (bool) $r->is_full_payment && (int) $r->id !== $receiptId);
                 // Or other receipts already cover its price (paid off in parts).
-                $settledElsewhere = $price !== null && isset($shares[$passport->id]) && $price - (float) $shares[$passport->id] <= 0.004;
+                $settledElsewhere = $price !== null && ($shares[$passport->id] ?? 0) > 0.004 && $price - (float) $shares[$passport->id] <= 0.004;
                 $paidSoFar = round((float) ($shares[$passport->id] ?? 0), 2);
                 // What its done steps cost (the whole price once flown, or without step amounts).
                 $owed = $steps->dueCost($passport);
@@ -147,8 +142,6 @@ class PartyPassportsController extends Controller
                     'step' => $passport->current_return_id === null ? $steps->label($steps->reachedOf($passport)) : null,
                     // Not paid off by another receipt, not deleted, not returned and with a price
                     // (unless already on this one).
-                    // Part paid: on every new receipt until paid off (ticked, cannot be unticked).
-                    'must_include' => $mustInclude->has($passport->id),
                     // A returned one only while it owes its return charge; never a cleared one.
                     'can_tick' => ! $paidOffElsewhere && ! $settledElsewhere && ($onThisReceipt || (! $passport->trashed() && $passport->clearance_id === null
                         && $price !== null && $dueNow !== null && $dueNow > 0.004)),
@@ -168,7 +161,11 @@ class PartyPassportsController extends Controller
 
         return response()->json([
             'data' => $groups,
-            'meta' => ['counts' => self::counts($groups->pluck('passports')->flatten(1))],
+            'meta' => [
+                'counts' => self::counts($groups->pluck('passports')->flatten(1)),
+                // The reference's money no passport owes yet (without the receipt being edited).
+                'advance' => round($money->advanceAll[$party->id] ?? 0, 2),
+            ],
         ]);
     }
 

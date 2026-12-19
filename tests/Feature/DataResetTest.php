@@ -8,7 +8,7 @@ use App\Models\PassportEntry;
 use App\Models\PassportStepRecord;
 use App\Models\User;
 use App\Services\DataReset;
-use App\Support\PassportLedger;
+use App\Services\WorkflowService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -229,11 +229,12 @@ describe('delete all data', function () {
     });
 });
 
-describe('passport price lines after a money-only reset', function () {
-    it('puts back each priced passport\'s price line, and a restore still works', function () {
+describe('passport step lines after a money-only reset', function () {
+    it('puts back each fit passport\'s step line, and a restore still works', function () {
         $priced = PassportEntry::factory()->withoutAgent()->create(['created_at' => '2026-09-15 20:30:00']);
         DB::table('passport_entries')->where('id', $priced->id)->update(['price' => 45000, 'price_source' => 'company']);
-        PassportLedger::sync($priced->fresh());
+        MedicalRecord::factory()->create(['passport_entry_id' => $priced->id, 'result' => 'fit', 'medical_date' => '2026-09-16']);
+        app(WorkflowService::class)->recompute($priced->fresh());
         $unpriced = PassportEntry::factory()->withoutAgent()->create();
         $handEntered = DB::table('party_transactions')->insertGetId([
             'party_id' => $priced->reference_id, 'date' => '2026-10-01', 'type' => 'receivable', 'amount' => 100,
@@ -245,7 +246,7 @@ describe('passport price lines after a money-only reset', function () {
             ->assertOk()
             ->assertJsonPath('data.deleted.passport_price_lines_rebuilt', 1);
 
-        // The hand-entered line is gone; the passport's price line is back (dated its entry day, Dhaka).
+        // The hand-entered line is gone; the passport's price line is back (dated its medical).
         $lines = DB::table('party_transactions')->get();
         expect($lines)->toHaveCount(1)
             ->and($lines[0]->passport_entry_id)->toBe($priced->id)

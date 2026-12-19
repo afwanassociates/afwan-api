@@ -7,7 +7,6 @@ use App\Models\PartyCompanyRate;
 use App\Models\PassportEntry;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -140,34 +139,19 @@ class PassportPricing
     }
 
     /**
-     * Per passport: what was paid toward it (net: receipt shares, approved or not, plus approved
-     * payment moves, less refunds; App\Support\PassportMoney). $exceptReceiptId leaves out the
-     * receipt being edited. Filter it with crp.passport_entry_id.
-     */
-    public static function shares(?int $exceptReceiptId = null): QueryBuilder
-    {
-        return PassportMoney::paid($exceptReceiptId);
-    }
-
-    /**
-     * What may still be received for each passport, leaving out $exceptReceiptId: what it owes
-     * now (its done steps, App\Support\StepCharges; a returned one its charge) minus what was
-     * paid toward it. Null for a passport without a price (no limit).
+     * What a receipt naming passports may still put on each (leaving out $exceptReceiptId): what
+     * is left of its whole price, or of its return charge. Money over what it owes now pays the
+     * reference's other passports (App\Support\ReferenceMoney). Null without a price (no limit).
      *
      * @param  list<int>  $ids
      * @return array<int, float|null>
      */
     public static function dues(array $ids, ?int $exceptReceiptId = null): array
     {
-        if ($ids === []) {
-            return [];
-        }
-
-        $dues = collect(PassportMoney::duesNow($ids, $exceptReceiptId))
+        $dues = collect(PassportMoney::balances($ids, $exceptReceiptId))
             ->map(fn (?float $due) => $due === null ? null : max(0.0, $due));
 
-        // The receipt being edited may keep what it already paid toward a passport (one returned
-        // since, or paid ahead of its steps before step payments), but not add to it.
+        // The receipt being edited may keep what it already names for a passport.
         if ($exceptReceiptId !== null) {
             $own = DB::table('cash_receipt_passports')->where('cash_receipt_id', $exceptReceiptId)
                 ->whereIn('passport_entry_id', $ids)
@@ -183,42 +167,24 @@ class PassportPricing
     }
 
     /**
-     * A company line's amount over its passports (user, 2026-12-05): equally, but no passport
-     * gets more than its due; what it cannot take goes equally to the others. In cents; the
-     * rounding goes to the passports with the most left to pay. A passport without a price
-     * (due null) has no limit. Anything over every due stays unassigned (refused when saving).
+     * A company line's amount over its passports, in order: each one up to what is left on it,
+     * then the next (no equal split: user, 2026-12-19). One without a price has no limit.
      *
      * @param  array<int, float|null>  $dues  passport id => due
      * @return array<int, float> passport id => share
      */
-    public static function split(float $amount, array $dues): array
+    public static function fill(float $amount, array $dues): array
     {
         $left = (int) round($amount * 100);
-        // Smallest due first: the capped ones are settled before the others share the rest.
-        $order = array_keys($dues);
-        usort($order, fn (int $a, int $b) => ($dues[$a] ?? INF) <=> ($dues[$b] ?? INF) ?: $a <=> $b);
-
         $shares = [];
-        $count = count($order);
-        foreach ($order as $i => $id) {
-            $even = intdiv($left, $count - $i);
-            $cap = $dues[$id] === null ? PHP_INT_MAX : (int) round($dues[$id] * 100);
-            $cents = $i === $count - 1 ? min($left, $cap) : min($even, $cap);
-            $shares[$id] = $cents;
+        ksort($dues);
+        foreach ($dues as $id => $due) {
+            $cents = $due === null ? $left : min($left, (int) round($due * 100));
+            $shares[$id] = (float) ($cents / 100);
             $left -= $cents;
         }
-        // Cents left by intdiv: one each to the passports with room, largest due first.
-        foreach (array_reverse($order) as $id) {
-            if ($left <= 0) {
-                break;
-            }
-            $cap = $dues[$id] === null ? PHP_INT_MAX : (int) round($dues[$id] * 100);
-            $add = min($left, $cap - $shares[$id]);
-            $shares[$id] += $add;
-            $left -= $add;
-        }
 
-        return array_map(fn (int $cents) => (float) ($cents / 100), $shares);
+        return $shares;
     }
 
     /**
@@ -250,31 +216,5 @@ class PassportPricing
         }
 
         return $lines->count();
-    }
-
-    /**
-     * A party's part-paid passports going to a country (user, 2026-12-05): ticked on an earlier
-     * receipt, not paid off, not returned or deleted, with something still due. Every new
-     * receipt of that party and country includes them until they are paid off.
-     *
-     * @return Collection<int, PassportEntry> by id
-     */
-    public static function openPartPaid(int $partyId, string $countryCode): Collection
-    {
-        $passports = PassportEntry::query()
-            ->where('reference_id', $partyId)
-            ->whereNull('current_return_id')
-            ->whereNotNull('price')
-            ->whereIn('company_id', DB::table('companies')->where('country_code', $countryCode)->select('id'))
-            ->whereIn('id', DB::table('cash_receipt_passports')->select('passport_entry_id'))
-            ->whereNotIn('id', DB::table('cash_receipt_passports as crp')
-                ->join('cash_receipt_lines as l', 'l.id', '=', 'crp.cash_receipt_line_id')
-                ->where('l.is_full_payment', true)
-                ->select('crp.passport_entry_id'))
-            ->get(['id', 'entry_no', 'company_id', 'price'])
-            ->keyBy('id');
-        $dues = self::dues($passports->keys()->all());
-
-        return $passports->filter(fn (PassportEntry $p) => ($dues[$p->id] ?? 0) > 0.004);
     }
 }

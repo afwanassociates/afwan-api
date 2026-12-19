@@ -8,6 +8,7 @@ use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
 use App\Models\RecruitmentAgent;
 use App\Models\User;
+use App\Support\PassportLedger;
 use Database\Factories\PassportEntryFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -277,4 +278,13 @@ function ourBankAccountId(): int
 function cashReceiver(): array
 {
     return ['received_by_name' => 'Rahim Uddin', 'received_by_mobile' => '01712345678', 'received_by_nid_passport' => '1234567890'];
+}
+
+/** Mark passports medically fit (their reference owes Fit, or the whole price without step amounts). */
+function makeFit(PassportEntry ...$passports): void
+{
+    foreach ($passports as $passport) {
+        DB::table('passport_entries')->where('id', $passport->id)->update(['current_stage' => 'medical', 'stage_status' => 'fit']);
+        PassportLedger::sync($passport);
+    }
 }

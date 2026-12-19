@@ -6,6 +6,7 @@ use App\Enums\ApprovalStatus;
 use App\Models\Party;
 use App\Models\PartyTransaction;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -41,7 +42,7 @@ class PartyLedger
             ->where('party_id', $party->id)
             ->when($from, fn ($q) => $q->where('date', '>=', $from))
             ->when($to, fn ($q) => $q->where('date', '<=', $to))
-            ->with(['cashReceipt:id,receipt_no', 'cashPayment:id,payment_no', 'passportEntry:id,entry_no'])
+            ->with(['cashReceipt:id,receipt_no', 'cashPayment:id,payment_no', 'passportEntry:id,entry_no,company_id,current_return_id', 'passportEntry.company' => fn ($q) => $q->withTrashed()->select('id', 'name')])
             ->orderBy('date')
             ->orderBy('id')
             ->get();
@@ -51,9 +52,12 @@ class PartyLedger
         $credit = 0.0;
         $rows = [];
 
-        foreach ($lines as $line) {
-            $amount = (float) $line->amount;
-            $balance += self::signed($line);
+        // Passport steps done on a day show as one line per company and step (user, 2026-12-19).
+        $groups = $lines->groupBy(fn (PartyTransaction $line) => self::groupKey($line));
+        foreach ($groups as $group) {
+            $line = $group->first();
+            $amount = round((float) $group->sum(fn (PartyTransaction $l) => (float) $l->amount), 2);
+            $balance += $line->type->isDebit() ? $amount : -$amount;
             if ($line->type->isDebit()) {
                 $debit += $amount;
             } else {
@@ -65,12 +69,20 @@ class PartyLedger
                 'date' => $line->date->format('Y-m-d'),
                 'type' => $line->type->value,
                 'type_label' => $line->type->label(),
-                'note' => $line->note,
+                'note' => $line->passport_entry_id !== null ? self::stepNote($group) : $line->note,
                 'reference' => $line->cashReceipt?->receipt_no ?? $line->cashPayment?->payment_no
-                    ?? ($line->passportEntry ? "Passport #{$line->passportEntry->entry_no}" : null),
+                    ?? match (true) {
+                        $line->passportEntry === null => null,
+                        $group->count() > 1 => $group->count().' passports',
+                        default => "Passport #{$line->passportEntry->entry_no}",
+                    },
                 'cash_receipt_id' => $line->cash_receipt_id,
                 'cash_payment_id' => $line->cash_payment_id,
                 'passport_entry_id' => $line->passport_entry_id,
+                // The passports behind a step line, by entry number.
+                'passports' => $line->passport_entry_id !== null
+                    ? $group->map(fn (PartyTransaction $l) => $l->passportEntry?->entry_no)->filter()->sort()->values()->all()
+                    : [],
                 'is_manual' => $line->isManual(),
                 'debit' => $line->type->isDebit() ? self::money($amount) : 0.0,
                 'credit' => $line->type->isDebit() ? 0.0 : self::money($amount),
@@ -116,6 +128,46 @@ class PartyLedger
             'closing_balance' => self::money($balance),
             'pending' => $pending,
         ];
+    }
+
+    /** Passport step lines of one day, company and step share a key; any other line is alone. */
+    private static function groupKey(PartyTransaction $line): string
+    {
+        if ($line->passport_entry_id === null) {
+            return "line-{$line->id}";
+        }
+
+        return implode('|', ['step', $line->date->format('Y-m-d'), $line->step_key, $line->passportEntry?->company_id, $line->passportEntry?->current_return_id !== null ? 'returned' : '']);
+    }
+
+    /**
+     * "Fit · NSK · 15 × 1,00,000.00" (no rate when the amounts differ).
+     *
+     * @param  Collection<int, PartyTransaction>  $group
+     */
+    private static function stepNote(Collection $group): string
+    {
+        $line = $group->first();
+        $label = [...StepCharges::STEPS, StepCharges::LAST => 'Flight'][$line->step_key] ?? $line->step_key;
+        $amounts = $group->map(fn (PartyTransaction $l) => (string) $l->amount)->unique();
+
+        return implode(' · ', array_filter([
+            $label,
+            $line->passportEntry?->company?->name,
+            $line->passportEntry?->current_return_id !== null ? 'returned' : null,
+            $amounts->count() === 1
+                ? $group->count().' × '.self::lakh((float) $amounts->first())
+                : $group->count().' passports',
+        ]));
+    }
+
+    /** 1,00,000.00 (grouped as everywhere on the pages). */
+    private static function lakh(float $value): string
+    {
+        [$whole, $cents] = explode('.', number_format($value, 2, '.', ''));
+        $head = substr($whole, 0, -3);
+
+        return ($head !== '' ? preg_replace('/\B(?=(\d{2})+$)/', ',', $head).',' : '').substr($whole, -3).'.'.$cents;
     }
 
     /**

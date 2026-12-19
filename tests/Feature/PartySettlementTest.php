@@ -34,7 +34,7 @@ describe('party settlement', function () {
         $this->c = $make('calling');
         $this->d = $make('calling');
 
-        // One receipt of 80,000 for the four: 20,000 each (part payment).
+        // One receipt of 80,000 for the four: A and B in full, C 20,000, D nothing (oldest first).
         $receiptId = $this->postJson('/api/accounts/cash-receipts', [
             'date' => '2026-12-01', 'party_type' => 'client', 'party_id' => $this->party->id, 'receipt_type' => 'cash',
             'business_type' => 'recruitment', 'country_code' => 'MY', 'amount' => 80000, 'payment_method' => 'cash', ...cashReceiver(),
@@ -58,13 +58,15 @@ describe('party settlement', function () {
         $a = ($this->row)($passports, $this->a);
         expect($a['is_done'])->toBeTrue()
             ->and($a['stage_label'])->toBe('Flight done')
-            ->and($a['paid'])->toEqual(20000)
-            ->and($a['balance'])->toEqual(10000)
-            ->and($a['can_give'])->toEqual(20000)
-            ->and($a['can_take'])->toEqual(10000)
-            ->and($a['clear_state'])->toBe('short');
+            ->and($a['paid'])->toEqual(30000)
+            ->and($a['balance'])->toEqual(0)
+            ->and($a['can_give'])->toEqual(30000)
+            ->and($a['can_take'])->toEqual(0)
+            ->and($a['clear_state'])->toBe('ready');
         $c = ($this->row)($passports, $this->c);
         expect($c['is_done'])->toBeFalse()
+            ->and($c['paid'])->toEqual(20000)
+            ->and($c['can_take'])->toEqual(10000)
             ->and($c['clear_state'])->toBe('blocked')
             ->and($c['clear_blocked'])->toBe('Flight is not done yet.');
     });
@@ -73,17 +75,15 @@ describe('party settlement', function () {
         $id = $this->postJson("/api/accounts/parties/{$this->party->id}/payment-moves", [
             'date' => '2026-12-10',
             'lines' => [
-                ['passport_entry_id' => $this->a->id, 'amount' => 10000],
-                ['passport_entry_id' => $this->b->id, 'amount' => 10000],
+                ['passport_entry_id' => $this->d->id, 'amount' => 10000],
                 ['passport_entry_id' => $this->c->id, 'amount' => -10000],
-                ['passport_entry_id' => $this->d->id, 'amount' => -10000],
             ],
         ])->assertCreated()->assertJsonPath('data.move_no', 'PM-2026-0001')->assertJsonPath('data.status', 'pending')->json('data.id');
 
         // Pending: nothing changes yet.
         $report = fn () => collect($this->getJson('/api/payment-report?reference_id='.$this->party->id)->json('data.0.companies.0.passports'));
         Sanctum::actingAs($this->head);
-        expect($report()->firstWhere('id', $this->a->id)['status'])->toBe('part_paid');
+        expect($report()->firstWhere('id', $this->d->id)['status'])->toBe('unpaid');
         $this->getJson('/api/accounts/approvals')->assertJsonFragment(['kind' => 'Payment move', 'reference' => 'PM-2026-0001']);
         Sanctum::actingAs($this->staff);
 
@@ -91,40 +91,38 @@ describe('party settlement', function () {
 
         Sanctum::actingAs($this->head);
         $rows = $report();
-        expect($rows->firstWhere('id', $this->a->id))->toMatchArray(['status' => 'paid', 'paid_amount' => 30000.0, 'moved_amount' => 10000.0, 'due' => 0.0])
+        expect($rows->firstWhere('id', $this->d->id))->toMatchArray(['status' => 'part_paid', 'paid_amount' => 10000.0, 'moved_amount' => 10000.0, 'due' => 20000.0])
             ->and($rows->firstWhere('id', $this->c->id))->toMatchArray(['status' => 'part_paid', 'paid_amount' => 10000.0, 'moved_amount' => -10000.0, 'due' => 20000.0]);
         // The receipt still has its 80,000; the party still owes 40,000.
         expect((float) DB::table('cash_receipts')->sum('amount'))->toEqual(80000.0);
-        expect(DB::table('passport_activities')->where('passport_entry_id', $this->a->id)->where('action', 'payment_move')->exists())->toBeTrue();
+        expect(DB::table('passport_activities')->where('passport_entry_id', $this->d->id)->where('action', 'payment_move')->exists())->toBeTrue();
     });
 
     it('refuses a move that does not add up or takes more than a passport may give', function () {
         $url = "/api/accounts/parties/{$this->party->id}/payment-moves";
         $this->postJson($url, ['date' => '2026-12-10', 'lines' => [
-            ['passport_entry_id' => $this->a->id, 'amount' => 10000],
+            ['passport_entry_id' => $this->d->id, 'amount' => 10000],
             ['passport_entry_id' => $this->c->id, 'amount' => -5000],
         ]])->assertUnprocessable()->assertJsonValidationErrors(['lines' => 'must equal']);
         $this->postJson($url, ['date' => '2026-12-10', 'lines' => [
             ['passport_entry_id' => $this->c->id, 'amount' => -25000],
-            ['passport_entry_id' => $this->a->id, 'amount' => 10000],
-            ['passport_entry_id' => $this->b->id, 'amount' => 10000],
-            ['passport_entry_id' => $this->d->id, 'amount' => 5000],
+            ['passport_entry_id' => $this->d->id, 'amount' => 25000],
         ]])->assertUnprocessable()->assertJsonValidationErrors(['lines' => 'can give at most ৳20,000.00']);
         $this->postJson($url, ['date' => '2026-12-10', 'lines' => [
-            ['passport_entry_id' => $this->a->id, 'amount' => 15000],
-            ['passport_entry_id' => $this->c->id, 'amount' => -15000],
+            ['passport_entry_id' => $this->c->id, 'amount' => 15000],
+            ['passport_entry_id' => $this->a->id, 'amount' => -15000],
         ]])->assertUnprocessable()->assertJsonValidationErrors(['lines' => 'owes only']);
     });
 
     it('clears passports with a move in one go, then locks them until the super admin cancels', function () {
+        // C has flown too: it owes 10,000, moved from B.
+        DB::table('passport_entries')->where('id', $this->c->id)->update(['current_stage' => 'completed']);
         $id = $this->postJson("/api/accounts/parties/{$this->party->id}/clearances", [
             'date' => '2026-12-10',
-            'passport_ids' => [$this->a->id, $this->b->id],
+            'passport_ids' => [$this->a->id, $this->c->id],
             'moves' => [
-                ['passport_entry_id' => $this->a->id, 'amount' => 10000],
-                ['passport_entry_id' => $this->b->id, 'amount' => 10000],
-                ['passport_entry_id' => $this->c->id, 'amount' => -10000],
-                ['passport_entry_id' => $this->d->id, 'amount' => -10000],
+                ['passport_entry_id' => $this->c->id, 'amount' => 10000],
+                ['passport_entry_id' => $this->b->id, 'amount' => -10000],
             ],
         ])->assertCreated()->assertJsonPath('data.clearance_no', 'CL-2026-0001')->json('data.id');
 
@@ -159,13 +157,21 @@ describe('party settlement', function () {
 
     it('refuses to clear a passport that still owes or is not done', function () {
         $url = "/api/accounts/parties/{$this->party->id}/clearances";
-        $this->postJson($url, ['date' => '2026-12-10', 'passport_ids' => [$this->a->id]])
-            ->assertUnprocessable()->assertJsonValidationErrors(['passport_ids' => 'still owes ৳10,000.00']);
+        DB::table('passport_entries')->where('id', $this->c->id)->update(['current_stage' => 'completed']);
         $this->postJson($url, ['date' => '2026-12-10', 'passport_ids' => [$this->c->id]])
+            ->assertUnprocessable()->assertJsonValidationErrors(['passport_ids' => 'still owes ৳10,000.00']);
+        $this->postJson($url, ['date' => '2026-12-10', 'passport_ids' => [$this->d->id]])
             ->assertUnprocessable()->assertJsonValidationErrors(['passport_ids' => 'Flight is not done yet']);
     });
 
     it('charges a returned passport the steps it had done, refunds the extra and clears it', function () {
+        // 20,000 more, for D.
+        $more = $this->postJson('/api/accounts/cash-receipts', [
+            'date' => '2026-12-02', 'party_type' => 'client', 'party_id' => $this->party->id, 'receipt_type' => 'cash',
+            'business_type' => 'recruitment', 'country_code' => 'MY', 'amount' => 20000, 'payment_method' => 'cash',
+            'companies' => [['company_id' => $this->company->id, 'amount' => 20000, 'is_full_payment' => false, 'passport_ids' => [$this->d->id]]],
+        ])->assertCreated()->json('data.id');
+        ($this->approve)('cash-receipts', $more)->assertOk();
         // The accounts head gives the reference step amounts: Fit 5,000, Calling 8,000.
         Sanctum::actingAs($this->head);
         $this->putJson('/api/payment-report/step-rates', [
@@ -177,7 +183,7 @@ describe('party settlement', function () {
         DB::table('passport_entries')->where('id', $this->d->id)->update(['current_stage' => 'visa']);
         app(PassportReturnService::class)->returnPassport($this->d->fresh(), ['return_date' => '2026-12-05', 'receiver_name' => 'Owner', 'receiver_phone' => '01700000000'], User::factory()->operationHead()->create());
         expect($this->d->fresh())->return_step->toBe('calling')->return_charge->toEqual('13000.00');
-        expect((float) DB::table('party_transactions')->where('passport_entry_id', $this->d->id)->value('amount'))->toEqual(13000.0);
+        expect((float) DB::table('party_transactions')->where('passport_entry_id', $this->d->id)->sum('amount'))->toEqual(13000.0);
 
         $report = collect($this->getJson('/api/payment-report?reference_id='.$this->party->id)->json('data.0.companies.0.passports'));
         expect($report->firstWhere('id', $this->d->id))->toMatchArray(['status' => 'returned', 'return_charge' => 13000.0, 'return_step_label' => 'Calling / Work Permit done', 'due' => -7000.0]);

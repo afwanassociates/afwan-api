@@ -4,15 +4,13 @@ namespace App\Support;
 
 use App\Enums\ApprovalStatus;
 use App\Models\PassportEntry;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
  * What a passport costs and what was paid toward it (user, 2026-12-10).
  *
- * Paid (net) = its shares of receipts (approved or waiting, as before)
- *            + approved payment moves (money moved in, minus money moved out)
- *            - refunds paid back for it (any refund not cancelled).
+ * Paid (net): the reference's money that pays for it, step by step (App\Support\ReferenceMoney,
+ * user 2026-12-19): receipts (approved or waiting) and moves, less refunds.
  *
  * Cost: its price; a returned passport costs its return charge (0 when none). Balance = cost -
  * paid (negative: paid more, e.g. a returned passport's money to refund or move).
@@ -22,63 +20,6 @@ use Illuminate\Support\Facades\DB;
  */
 class PassportMoney
 {
-    /**
-     * Every amount toward a passport, one row each (passport_entry_id, amount): receipt
-     * shares, approved moves and refunds (negative). $exceptReceiptId leaves out the receipt
-     * being edited, $exceptPaymentId the refund being edited.
-     */
-    public static function rows(?int $exceptReceiptId = null, ?int $exceptPaymentId = null): QueryBuilder
-    {
-        $receipts = DB::table('cash_receipt_passports')
-            ->when($exceptReceiptId, fn (QueryBuilder $q, int $id) => $q->where('cash_receipt_id', '!=', $id))
-            ->select('passport_entry_id', 'amount');
-        $moves = DB::table('payment_move_lines as pml')
-            ->join('payment_moves as pm', 'pm.id', '=', 'pml.payment_move_id')
-            ->where('pm.status', ApprovalStatus::Approved->value)
-            ->select('pml.passport_entry_id', 'pml.amount');
-        $refunds = DB::table('cash_payment_passports as cpp')
-            ->join('cash_payments as cp', 'cp.id', '=', 'cpp.cash_payment_id')
-            ->where('cp.status', '!=', ApprovalStatus::Cancelled->value)
-            ->when($exceptPaymentId, fn (QueryBuilder $q, int $id) => $q->where('cpp.cash_payment_id', '!=', $id))
-            ->selectRaw('cpp.passport_entry_id, -cpp.amount as amount');
-
-        return $receipts->unionAll($moves)->unionAll($refunds);
-    }
-
-    /**
-     * Per passport: paid (net). Filter it with crp.passport_entry_id.
-     */
-    public static function paid(?int $exceptReceiptId = null, ?int $exceptPaymentId = null): QueryBuilder
-    {
-        return DB::query()
-            ->fromSub(self::rows($exceptReceiptId, $exceptPaymentId), 'crp')
-            ->selectRaw('crp.passport_entry_id, sum(crp.amount) as paid')
-            ->groupBy('crp.passport_entry_id');
-    }
-
-    /**
-     * Paid (net) of the passport whose id is $id (a column), as one SQL value.
-     */
-    public static function paidSql(string $id): string
-    {
-        $approved = ApprovalStatus::Approved->value;
-        $cancelled = ApprovalStatus::Cancelled->value;
-
-        return '(coalesce((select sum(x.amount) from cash_receipt_passports x where x.passport_entry_id = '.$id.'), 0)'
-            .' + coalesce((select sum(ml.amount) from payment_move_lines ml join payment_moves mm on mm.id = ml.payment_move_id'
-            ." where ml.passport_entry_id = {$id} and mm.status = '{$approved}'), 0)"
-            .' - coalesce((select sum(rp.amount) from cash_payment_passports rp join cash_payments rc on rc.id = rp.cash_payment_id'
-            ." where rp.passport_entry_id = {$id} and rc.status <> '{$cancelled}'), 0))";
-    }
-
-    /**
-     * What the passport costs in SQL (null: no price). $table is passport_entries or its alias.
-     */
-    public static function costSql(string $table = 'passport_entries'): string
-    {
-        return "(case when {$table}.current_return_id is not null then coalesce({$table}.return_charge, 0) else {$table}.price end)";
-    }
-
     /** What the passport costs (null: no price set). */
     public static function cost(PassportEntry $passport): ?float
     {
@@ -100,7 +41,9 @@ class PassportMoney
         if ($ids === []) {
             return [];
         }
-        $paid = self::paid($exceptReceiptId, $exceptPaymentId)->whereIn('crp.passport_entry_id', $ids)->pluck('paid', 'passport_entry_id');
+        $parties = PassportEntry::withTrashed()->whereIn('id', $ids)->whereNotNull('reference_id')
+            ->distinct()->pluck('reference_id')->map(fn ($id) => (int) $id)->values()->all();
+        $paid = ReferenceMoney::of($parties, $exceptReceiptId, $exceptPaymentId)->all;
 
         return collect($ids)->mapWithKeys(fn (int $id) => [$id => round((float) ($paid[$id] ?? 0), 2)])->all();
     }

@@ -195,11 +195,12 @@ class Workflow
     }
 
     /**
-     * The label of a step (the key itself when it is not configured).
+     * The label of a step (the key itself when it is not configured). From the config only:
+     * the date rules change no label, and reports ask this per passport.
      */
     public function label(string $key): string
     {
-        return $this->step($key)['label'] ?? str($key)->title()->toString();
+        return array_column($this->configSteps(), 'label', 'key')[$key] ?? str($key)->title()->toString();
     }
 
     /**

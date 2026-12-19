@@ -330,7 +330,11 @@ class EntryEdits
             }
         }
 
-        if ($entry instanceof CashReceipt) {
+        // The form names no passports (user, 2026-12-19): an older receipt keeps the ones it has while
+        // its party, country and amount stay (CashReceiptService::update), so nothing to show.
+        $keepsLines = $entry instanceof CashReceipt && ! array_key_exists('companies', $changes)
+            && ! collect(['party_id', 'business_type', 'country_code', 'amount'])->contains(fn (string $f) => $this->display($entry, $f) !== $this->display($draft, $f));
+        if ($entry instanceof CashReceipt && ! $keepsLines) {
             $from = $this->linesText($entry->lines()->with(['company:id,name', 'passports:id,entry_no'])->get()
                 ->map(fn ($line) => [$line->company?->name, (float) $line->amount, $line->is_full_payment, $line->passports->pluck('entry_no')->all()])
                 ->all());
