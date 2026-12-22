@@ -28,6 +28,8 @@ describe('dashboard summary', function () {
             ->assertJsonPath('data.total', 5)
             ->assertJsonPath('data.not_started', 2)
             ->assertJsonPath('data.ready_for_medical', 1)
+            // Left over, as on the reports: no slip and no agent (user, 2026-12-21).
+            ->assertJsonPath('data.left_over', 1)
             ->assertJsonPath('data.medical_pending', 2)
             ->assertJsonPath('data.medical_unfit', 1)
             ->assertJsonPath('data.medical_fit', 0)

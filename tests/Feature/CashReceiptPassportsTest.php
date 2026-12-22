@@ -312,6 +312,22 @@ describe('cash receipts paying for passports', function () {
         ]);
     });
 
+    it('shows on the payment report what is due now and the money held apart', function () {
+        // One passport fit (20,000); 25,000 received: 5,000 nobody owes yet.
+        makeFit($this->noor[0]);
+        $this->postJson('/api/accounts/cash-receipts', plainPartyReceipt($this->party, ['amount' => 25000]))->assertCreated();
+        approveAllAccountsEntries();
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        $summary = fn () => $this->getJson('/api/payment-report?reference_id='.$this->party->id)->assertOk()->json('summary');
+        expect($summary())->due_now->toEqual(0)->advance_held->toEqual(5000)->paid_amount->toEqual(25000);
+        // The reference's own row says the same.
+        expect($this->getJson('/api/payment-report?reference_id='.$this->party->id)->json('data.0.advance_held'))->toEqual(5000);
+
+        // The next passport becomes fit: the money held pays for it first.
+        makeFit($this->noor[1]);
+        expect($summary())->due_now->toEqual(15000)->advance_held->toEqual(0);
+    });
+
     it('takes a refund without passports back from what the money had paid', function () {
         makeFit($this->noor[0]);
         $this->postJson('/api/accounts/cash-receipts', plainPartyReceipt($this->party, ['amount' => 25000]))->assertCreated();

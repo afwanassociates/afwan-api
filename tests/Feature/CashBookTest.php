@@ -4,6 +4,7 @@ use App\Models\CashSetting;
 use App\Models\Party;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 
@@ -406,5 +407,128 @@ describe('cash book', function () {
         $this->getJson('/api/accounts/cash-book?book=all&from=2026-10-03')
             ->assertJsonPath('opening_balance', 3100 + 11000 + 800)
             ->assertJsonPath('closing_balance', 11900);
+    });
+});
+
+describe('payment report summary', function () {
+    it('gives received, paid and remaining by cash, bank and mobile banking, the same as the cash books', function () {
+        $head = User::factory()->accountsHead()->create();
+        Sanctum::actingAs($head);
+        $party = Party::factory()->create();
+        setOpening(5000, '2026-09-01');
+        receipt($party, 1000, '2026-09-20')->assertCreated();
+        receipt($party, 4000, '2026-10-02')->assertCreated();
+        receipt($party, 9000, '2026-10-02', 'bank')->assertCreated();
+        receipt($party, 800, '2026-10-03', 'mobile_banking')->assertCreated();
+        transfer('deposit', 2000, '2026-10-04')->assertCreated();
+        // The bank must hold the money before it is withdrawn.
+        foreach (['cash_receipts', 'cash_transfers'] as $table) {
+            DB::table($table)->update(['status' => 'approved']);
+        }
+        transfer('withdrawal', 500, '2026-10-05')->assertCreated();
+        receipt($party, 70, '2026-11-01')->assertCreated();
+        foreach ([['cash', 300], ['bank', 1100]] as $i => [$method, $amount]) {
+            DB::table('cash_payments')->insert([
+                'year' => 2026, 'sequence' => 900 + $i, 'payment_no' => "T-{$method}", 'payee_type' => 'other', 'date' => '2026-10-06', 'amount' => $amount, 'payment_method' => $method,
+                'payment_type' => 'expense', 'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        foreach (['cash_receipts', 'cash_transfers'] as $table) {
+            DB::table($table)->update(['status' => 'approved']);
+        }
+        // Waiting for approval: never counted.
+        receipt($party, 12345, '2026-10-07')->assertCreated();
+        DB::table('cash_receipts')->where('amount', 12345)->update(['status' => 'pending']);
+
+        $data = $this->getJson('/api/payment-report/summary?from=2026-10-01&to=2026-10-31')->assertOk()->json('data');
+        expect($data['cash'])->toEqual(['opening' => 6000, 'received' => 4000, 'paid' => 300, 'transfers' => -1500, 'remaining' => 8200])
+            ->and($data['bank'])->toEqual(['opening' => 0, 'received' => 9000, 'paid' => 1100, 'transfers' => 1500, 'remaining' => 9400])
+            // Mobile banking apart from the bank (user, 2026-12-19).
+            ->and($data['mobile_banking'])->toEqual(['opening' => 0, 'received' => 800, 'paid' => 0, 'transfers' => 0, 'remaining' => 800])
+            ->and($data['total'])->toEqual(['opening' => 6000, 'received' => 13800, 'paid' => 1400, 'transfers' => 0, 'remaining' => 18400]);
+
+        // The same closing as the books, for a range, one end only, and all dates.
+        foreach (['from=2026-10-01&to=2026-10-31', 'from=2026-10-04', 'to=2026-10-04', ''] as $range) {
+            $data = $this->getJson("/api/payment-report/summary?{$range}")->assertOk()->json('data');
+            $closing = fn (string $book) => $this->getJson("/api/accounts/cash-book?book={$book}&{$range}")->json('closing_balance');
+            expect($data['cash']['remaining'])->toEqual($closing('cash'))
+                ->and($data['bank']['remaining'])->toEqual($closing('bank'))
+                ->and($data['mobile_banking']['remaining'])->toEqual($closing('mobile_banking'))
+                ->and($data['total']['remaining'])->toEqual($closing('all'));
+        }
+    });
+
+    it('refuses a range that ends before it starts, and roles without the Payment Report', function () {
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->getJson('/api/payment-report/summary')->assertOk();
+        $this->getJson('/api/payment-report/summary?from=2026-10-05&to=2026-10-01')->assertUnprocessable();
+
+        foreach ([User::factory()->accounts()->create(), User::factory()->dataEntry()->create()] as $user) {
+            Sanctum::actingAs($user);
+            $this->getJson('/api/payment-report/summary')->assertForbidden();
+        }
+    });
+});
+
+describe('dashboard charts', function () {
+    it('gives money in and out for each of the last 12 months, and the money left at each month end', function () {
+        Carbon::setTestNow('2026-12-21 10:00:00');
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        $party = Party::factory()->create();
+        setOpening(5000, '2025-11-01');
+        // Before the 12 months: counted only in the money left.
+        receipt($party, 1000, '2025-12-15')->assertCreated();
+        receipt($party, 4000, '2026-10-02')->assertCreated();
+        receipt($party, 9000, '2026-10-02', 'bank')->assertCreated();
+        receipt($party, 70, '2026-12-01')->assertCreated();
+        DB::table('cash_receipts')->update(['status' => 'approved']);
+        // A deposit only moves money: not in, not out.
+        transfer('deposit', 2000, '2026-10-04')->assertCreated();
+        DB::table('cash_transfers')->update(['status' => 'approved']);
+        DB::table('cash_payments')->insert([
+            'year' => 2026, 'sequence' => 900, 'payment_no' => 'T-1', 'payee_type' => 'other', 'date' => '2026-11-06', 'amount' => 300, 'payment_method' => 'cash',
+            'payment_type' => 'expense', 'expense_category' => 'office_rent', 'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        // Waiting for approval: never counted.
+        receipt($party, 12345, '2026-11-07')->assertCreated();
+        DB::table('cash_receipts')->where('amount', 12345)->update(['status' => 'pending']);
+
+        $months = $this->getJson('/api/finance/monthly')->assertOk()->json('data');
+
+        expect($months)->toHaveCount(12)
+            ->and($months[0])->toEqual(['month' => '2026-01', 'in' => 0, 'out' => 0, 'balance' => 6000])
+            ->and(array_slice($months, 9))->toEqual([
+                ['month' => '2026-10', 'in' => 13000, 'out' => 0, 'balance' => 19000],
+                ['month' => '2026-11', 'in' => 0, 'out' => 300, 'balance' => 18700],
+                ['month' => '2026-12', 'in' => 70, 'out' => 0, 'balance' => 18770],
+            ])
+            // The last month ends with the same money as the books today.
+            ->and(end($months)['balance'])->toEqual($this->getJson('/api/accounts/cash-book?book=all')->json('closing_balance'));
+        Carbon::setTestNow();
+    });
+
+    it('gives expenses by type in a range, biggest first, and only to who sees the accounts summary', function () {
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        foreach ([['2026-11-06', 'office_rent', 300], ['2026-12-02', 'salary', 500], ['2026-12-03', 'office_rent', 200], ['2026-12-04', 'stationery', 50]] as $i => [$date, $type, $amount]) {
+            DB::table('cash_payments')->insert([
+                'year' => 2026, 'sequence' => 900 + $i, 'payment_no' => "T-{$i}", 'payee_type' => 'other', 'date' => $date, 'amount' => $amount, 'payment_method' => 'cash',
+                'payment_type' => 'expense', 'expense_category' => $type, 'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->getJson('/api/finance/expenses?from=2026-12-01&to=2026-12-31')->assertOk()
+            ->assertJsonPath('data.amount', 750)
+            ->assertJsonPath('data.by_category.0.category', 'salary')
+            ->assertJsonPath('data.by_category.0.amount', 500)
+            ->assertJsonPath('data.by_category.1.category', 'office_rent')
+            ->assertJsonPath('data.by_category.1.amount', 200)
+            ->assertJsonPath('data.by_category.2.amount', 50);
+        $this->getJson('/api/finance/expenses')->assertOk()->assertJsonPath('data.amount', 1050)
+            ->assertJsonPath('data.by_category.0.amount', 500);
+        $this->getJson('/api/finance/expenses?from=2026-12-05&to=2026-12-01')->assertUnprocessable();
+
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+        $this->getJson('/api/finance/monthly')->assertForbidden();
+        $this->getJson('/api/finance/expenses')->assertForbidden();
     });
 });

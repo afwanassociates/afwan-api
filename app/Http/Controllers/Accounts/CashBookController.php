@@ -64,6 +64,46 @@ class CashBookController extends Controller
     }
 
     /**
+     * GET /finance/monthly — money in and out per month for the last 12 months, with the money
+     * left at each month's end (the dashboard chart). Read only.
+     */
+    public function monthly(): JsonResponse
+    {
+        return response()->json(['data' => $this->cashBook->monthly(12)]);
+    }
+
+    /**
+     * GET /finance/expenses?from&to — what was spent per expense type, biggest first (the
+     * dashboard chart; the same expenses as the Expenses page). Read only.
+     */
+    public function expensesByType(LedgerRequest $request): JsonResponse
+    {
+        $totals = $this->expenses->totals($this->expenses->query([
+            'from' => $request->validated('from'),
+            'to' => $request->validated('to'),
+        ]));
+
+        return response()->json(['data' => [
+            'from' => $request->validated('from'),
+            'to' => $request->validated('to'),
+            'amount' => $totals['amount'],
+            'by_category' => $totals['by_category'],
+        ]]);
+    }
+
+    /**
+     * GET /payment-report/summary?from&to — received, paid and remaining by cash, bank and
+     * mobile banking (route middleware: the Payment Report permission). Read only.
+     */
+    public function rangeSummary(LedgerRequest $request): JsonResponse
+    {
+        return response()->json(['data' => $this->cashBook->rangeSummary(
+            $request->validated('from'),
+            $request->validated('to'),
+        )]);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function summary(CashSetting $setting, Request $request): array

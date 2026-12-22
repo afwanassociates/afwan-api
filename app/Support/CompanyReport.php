@@ -51,6 +51,8 @@ class CompanyReport
             'medical_pending',
             'not_started',
             'ready_for_medical',
+            // Left over, as on the reports: waiting for an agent (user, 2026-12-21: the pipeline chart).
+            'left_over',
             ...array_map(fn (string $key) => "{$key}_done", $this->workflow->recordStepKeys()),
             'in_process',
             'returned',
@@ -209,6 +211,8 @@ class CompanyReport
             "sum(current_stage = '".Workflow::PASSPORT."') as not_started",
             // Ready for medical (user, 2026-12-14): no slip yet, agent approved, not returned.
             'sum('.$this->places->conditions()['ready_for_medical'].') as ready_for_medical',
+            // Left over (App\Support\PassportPlaces' not_started): not returned, no slip, no approved agent.
+            'sum('.$this->places->conditions()['not_started'].') as left_over',
         ];
 
         foreach ($steps as $index => $key) {

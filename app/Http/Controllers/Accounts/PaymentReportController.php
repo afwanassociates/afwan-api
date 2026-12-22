@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -84,6 +85,8 @@ class PaymentReportController extends Controller
             'status' => ['nullable', Rule::in([...self::STATUSES, self::RETURNED])],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:300'],
+            // The dashboard chart (user, 2026-12-21): the amounts only, without the passport and receipt lists.
+            'brief' => ['nullable', 'boolean'],
         ]);
         $wanted = $filters['status'] ?? null;
         $base = $this->filtered($filters);
@@ -140,7 +143,7 @@ class PaymentReportController extends Controller
                     $company = $rows->first()->company;
                     $amounts = self::amounts($lines->get("{$reference->id}-{$companyId}", collect()));
                     // The reference's money that pays for this company's passports.
-                    $amounts = [...$amounts, ...($paidByCompany["{$reference->id}-{$companyId}"] ?? ['paid_amount' => 0.0, 'pending_amount' => 0.0])];
+                    $amounts = [...$amounts, ...Arr::only($paidByCompany["{$reference->id}-{$companyId}"] ?? ['paid_amount' => 0.0, 'pending_amount' => 0.0], ['paid_amount', 'pending_amount'])];
                     $own = $referenceRates->get("{$reference->id}-{$companyId}");
 
                     return [
@@ -178,6 +181,10 @@ class PaymentReportController extends Controller
                 'paid_amount' => round($companies->sum('paid_amount') + $advance, 2),
                 'pending_amount' => round($companies->sum('pending_amount') + $advanceWaiting, 2),
                 'advance' => round($advance + $advanceWaiting, 2),
+                // Received but not owed yet, as one amount for the reference (user, 2026-12-19:
+                // not what an old receipt had split over its returned passports).
+                'advance_held' => round($companies->sum(fn (array $c) => $paidByCompany["{$reference->id}-{$c['company']['id']}"]['held'] ?? 0)
+                    + $advance + $advanceWaiting, 2),
                 'price_total' => round($companies->sum('price_total'), 2),
                 'due' => self::sumKnown($companies->pluck('due')),
                 'due_now' => self::sumKnown($companies->pluck('due_now')),
@@ -187,6 +194,13 @@ class PaymentReportController extends Controller
                 'receipts' => $partyReceipts->get($reference->id, collect())->values(),
             ];
         });
+
+        if ($request->boolean('brief')) {
+            $data = $data->map(fn (array $row) => [
+                ...Arr::except($row, ['receipts']),
+                'companies' => $row['companies']->map(fn (array $c) => Arr::except($c, ['passports']))->values(),
+            ]);
+        }
 
         return response()->json([
             'data' => $data->values()->all(),
@@ -288,7 +302,7 @@ class PaymentReportController extends Controller
      *
      * @param  Builder<PassportEntry>  $base
      * @param  Collection<int, PassportEntry>  $passports  the filtered passports
-     * @param  array<string, array{paid_amount: float, pending_amount: float}>  $paidByCompany
+     * @param  array<string, array{paid_amount: float, pending_amount: float, held: float}>  $paidByCompany
      * @return array<string, int|float|null>
      */
     private function summary(Builder $base, Collection $passports, array $paidByCompany, bool $oneCompany): array
@@ -324,6 +338,8 @@ class PaymentReportController extends Controller
             'paid_amount' => round((float) $mine->sum('paid_amount') + $advance, 2),
             'pending_amount' => round((float) $mine->sum('pending_amount') + $advanceWaiting, 2),
             'advance' => round($advance + $advanceWaiting, 2),
+            // Received but not owed yet: for steps still to do, returned passports and advances.
+            'advance_held' => round((float) $mine->sum('held') + $advance + $advanceWaiting, 2),
             'price_total' => round((float) $known->sum('cost'), 2),
             'no_price' => $costs->count() - $known->count(),
             'due' => $known->isEmpty() ? null : round((float) $known->sum(fn (array $c) => $c['cost'] - $c['paid']), 2),
@@ -336,12 +352,13 @@ class PaymentReportController extends Controller
      * the company, deleted ones too, whatever the search).
      *
      * @param  list<int>  $referenceIds
-     * @return array<string, array{paid_amount: float, pending_amount: float}>
+     * @return array<string, array{paid_amount: float, pending_amount: float, held: float}>
      */
     private function paidByCompany(array $referenceIds): array
     {
         return PassportEntry::withTrashed()->whereIn('reference_id', $referenceIds)
-            ->get(['id', 'reference_id', 'company_id'])
+            ->get(['id', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status',
+                'current_return_id', 'return_charge', 'return_step', 'clearance_id', 'deleted_at'])
             ->groupBy(fn (PassportEntry $p) => "{$p->reference_id}-{$p->company_id}")
             ->map(function (Collection $rows) {
                 $paid = (float) $rows->sum(fn (PassportEntry $p) => $this->money->approved[$p->id] ?? 0);
@@ -349,6 +366,12 @@ class PaymentReportController extends Controller
                 return [
                     'paid_amount' => round($paid, 2),
                     'pending_amount' => round((float) $rows->sum(fn (PassportEntry $p) => $this->money->all[$p->id] ?? 0) - $paid, 2),
+                    // Money (waiting too) over what the passports owe now; a cleared one is settled.
+                    'held' => round((float) $rows->sum(fn (PassportEntry $p) => max(0.0, ($this->money->all[$p->id] ?? 0.0) - match (true) {
+                        $p->clearance_id !== null => (float) PassportMoney::cost($p),
+                        $p->trashed() => 0.0,
+                        default => (float) $this->steps->dueCost($p),
+                    })), 2),
                 ];
             })->all();
     }

@@ -249,6 +249,100 @@ class CashBook
     }
 
     /**
+     * The Summary tab of the Payment Report (user, 2026-12-19, their paper sheet): money
+     * received, paid and remaining in a date range (no dates: everything), by cash, bank and
+     * mobile banking apart. Deposits and withdrawals are the company's own money moving: not
+     * received nor paid, but they change the balances. Approved entries only:
+     * remaining = opening + received - paid + transfers, as the cash books close.
+     *
+     * @return array{from: string|null, to: string|null, cash: array<string, float>, bank: array<string, float>, mobile_banking: array<string, float>, total: array<string, float>}
+     */
+    public function rangeSummary(?string $from, ?string $to): array
+    {
+        $inRange = fn (string $table) => DB::table($table)
+            ->where('status', ApprovalStatus::Approved->value)
+            ->when($from, fn (Builder $q) => $q->where('date', '>=', $from))
+            ->when($to, fn (Builder $q) => $q->where('date', '<=', $to));
+        $sum = fn (string $table, PaymentMethod $method) => self::cents($inRange($table)->where('payment_method', $method->value)->sum('amount'));
+        // Cash put in an account less cash taken out of it.
+        $deposited = fn (PaymentMethod $account) => self::cents($inRange('cash_transfers')->where('channel', $account->value)
+            ->selectRaw('COALESCE(SUM(CASE WHEN direction = ? THEN amount ELSE -amount END), 0) as net', [TransferDirection::Deposit->value])
+            ->value('net'));
+
+        $rows = [];
+        foreach ([PaymentMethod::Cash, PaymentMethod::Bank, PaymentMethod::MobileBanking] as $method) {
+            $isCash = $method === PaymentMethod::Cash;
+            $row = [
+                'opening' => match (true) {
+                    $isCash => $this->openingCents() + ($from !== null ? array_sum($this->dailyNet(before: $from)) : 0),
+                    $from !== null => $this->accountNetBefore($method, $from),
+                    default => 0,
+                },
+                'received' => $sum('cash_receipts', $method),
+                'paid' => $sum('cash_payments', $method),
+                'transfers' => $isCash
+                    ? -$deposited(PaymentMethod::Bank) - $deposited(PaymentMethod::MobileBanking)
+                    : $deposited($method),
+            ];
+            $row['remaining'] = $row['opening'] + $row['received'] - $row['paid'] + $row['transfers'];
+            $rows[$method->value] = $row;
+        }
+        $total = [];
+        foreach (array_keys($rows['cash']) as $key) {
+            $total[$key] = array_sum(array_column($rows, $key));
+        }
+        $rows['total'] = $total;
+
+        return [
+            'from' => $from,
+            'to' => $to,
+            ...array_map(fn (array $row) => array_map(self::money(...), $row), $rows),
+        ];
+    }
+
+    /**
+     * Money in and out per month (approved, cash + bank + mobile banking; deposits and
+     * withdrawals only move money, so they are left out) for the last $months months up to this
+     * one, with the money left at each month's end. For the dashboard chart (user, 2026-12-21).
+     *
+     * @return list<array{month: string, in: float, out: float, balance: float}>
+     */
+    public function monthly(int $months = 12): array
+    {
+        $first = LocalDate::today()->startOfMonth()->subMonths($months - 1);
+        $byMonth = fn (string $table) => DB::table($table)
+            ->where('status', ApprovalStatus::Approved->value)
+            ->where('date', '>=', $first->format('Y-m-d'))
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month, SUM(amount) as amount")
+            ->groupBy('month')
+            ->pluck('amount', 'month');
+        $before = fn (string $table) => self::cents(DB::table($table)
+            ->where('status', ApprovalStatus::Approved->value)
+            ->where('date', '<', $first->format('Y-m-d'))
+            ->sum('amount'));
+
+        $in = $byMonth('cash_receipts');
+        $out = $byMonth('cash_payments');
+        $balance = $this->openingCents() + $before('cash_receipts') - $before('cash_payments');
+
+        $rows = [];
+        for ($i = 0; $i < $months; $i++) {
+            $month = $first->addMonths($i)->format('Y-m');
+            $monthIn = self::cents($in[$month] ?? 0);
+            $monthOut = self::cents($out[$month] ?? 0);
+            $balance += $monthIn - $monthOut;
+            $rows[] = [
+                'month' => $month,
+                'in' => self::money($monthIn),
+                'out' => self::money($monthOut),
+                'balance' => self::money($balance),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
      * Throw if cash in hand closes below zero on any day, counting $alsoCount
      * as approved.
      */

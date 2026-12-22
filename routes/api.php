@@ -353,12 +353,18 @@ Route::middleware('auth:sanctum')->group(function () {
     // admin, admin and the accounts team by default). Admins see it here only; no cash pages.
     Route::prefix('finance')->name('finance.')->middleware('permission:accounts.summary')->group(function () {
         Route::get('/summary', [CashBookController::class, 'finance'])->name('summary');
+        // The dashboard charts (user, 2026-12-21): money in and out per month, expenses by type.
+        Route::get('/monthly', [CashBookController::class, 'monthly'])->name('monthly');
+        Route::get('/expenses', [CashBookController::class, 'expensesByType'])->name('expenses');
     });
 
     // The payment report: every passport with its reference, company, payment status and the
     // receipts behind it. Settings → Permissions: Payment Report (the super admin, admin and
     // accounts head by default).
     Route::get('/payment-report', PaymentReportController::class)->middleware('permission:report.payment')->name('payment-report');
+    // Its Summary tab: received, paid and remaining in a date range (user, 2026-12-19).
+    Route::get('/payment-report/summary', [CashBookController::class, 'rangeSummary'])
+        ->middleware('permission:report.payment')->name('payment-report.summary');
     // The rates: the Payment Report and the Party Rates page.
     Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])
         ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.rates');

@@ -123,11 +123,21 @@ describe('payment report', function () {
             // The 20,000 paid for the returned passport is the reference's credit.
             ->assertJsonPath('summary.due', -20000)
             ->assertJsonPath('data.0.counts', $counts)
+            // All of it: the passport kept is not fit yet, so nothing is owed now.
+            ->assertJsonPath('data.0.advance_held', 40000)
             ->assertJsonPath('data.0.companies.0.counts', $counts)
             ->assertJsonPath('data.0.companies.0.passports.1.status', 'returned')
             ->assertJsonPath('data.0.companies.0.passports.1.due', -20000)
             ->assertJsonPath('data.0.companies.0.passports.2.status', 'returned')
             ->assertJsonPath('data.0.companies.0.passports.2.due', 0);
+
+        // Brief (the dashboard chart): the same amounts, without the passport and receipt lists.
+        $brief = $this->getJson("/api/payment-report?reference_id={$this->party->id}&brief=1")->assertOk()
+            ->assertJsonPath('data.0.advance_held', 40000)
+            ->assertJsonPath('data.0.counts', $counts)
+            ->json('data.0');
+        expect($brief)->not->toHaveKey('receipts')
+            ->and($brief['companies'][0])->not->toHaveKey('passports');
 
         // The Returned tab lists only them; the summary keeps every status.
         $this->getJson('/api/payment-report?status=returned')
