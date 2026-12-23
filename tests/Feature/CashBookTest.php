@@ -532,3 +532,79 @@ describe('dashboard charts', function () {
         $this->getJson('/api/finance/expenses')->assertForbidden();
     });
 });
+
+describe('receipt and payment account', function () {
+    /** One approved payment, straight into the table. */
+    function approvedPayment(string $type, float $amount, string $date, ?string $category = null, string $method = 'cash', array $extra = []): void
+    {
+        static $sequence = 700;
+        $sequence++;
+        DB::table('cash_payments')->insert([
+            'year' => 2026, 'sequence' => $sequence, 'payment_no' => "T-{$sequence}", 'date' => $date, 'amount' => $amount, 'payment_method' => $method,
+            'payee_type' => match ($type) {
+                'refund' => 'client', 'malaysia_agent_payment' => 'malaysia_agent', 'agent_payment' => 'agent', default => 'other',
+            },
+            'payment_type' => $type, 'expense_category' => $category, 'status' => 'approved', 'created_at' => now(), 'updated_at' => now(), ...$extra,
+        ]);
+    }
+
+    it('gives opening, receipts, payments by head with their entries, and closing, like the monthly sheet', function () {
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        $party = Party::factory()->create(['name' => 'Al Arabia']);
+        setOpening(5000, '2026-09-01');
+        receipt($party, 1000, '2026-10-20')->assertCreated();
+        receipt($party, 40000, '2026-11-11')->assertCreated();
+        receipt($party, 9000, '2026-11-24', 'bank')->assertCreated();
+        // Waiting for approval: never counted.
+        receipt($party, 12345, '2026-11-25')->assertCreated();
+        DB::table('cash_receipts')->where('amount', '<>', 12345)->update(['status' => 'approved']);
+        // "Refund to Party" is an expense type here: refunds go under it, not a second head.
+        DB::table('expense_types')->insert(['key' => 'refund_to_party', 'label' => 'Refund to Party', 'is_active' => true, 'sort_order' => 500, 'created_at' => now(), 'updated_at' => now()]);
+        // An inactive type with nothing in the month is left out.
+        DB::table('expense_types')->insert(['key' => 'old_head', 'label' => 'Old head', 'is_active' => false, 'sort_order' => 510, 'created_at' => now(), 'updated_at' => now()]);
+        approvedPayment('expense', 300, '2026-10-30', 'office_rent');
+        approvedPayment('expense', 3000, '2026-11-02', 'office_rent', extra: ['payee_name' => 'Gulshan office', 'purpose' => 'Rent September', 'bill_no' => 'R9']);
+        approvedPayment('expense', 120, '2026-11-09', 'tea_entertainment');
+        approvedPayment('expense', 80, '2026-11-12', 'tea_entertainment');
+        approvedPayment('refund', 700, '2026-11-26', extra: ['party_id' => $party->id]);
+        approvedPayment('malaysia_agent_payment', 20000, '2026-11-15');
+        approvedPayment('agent_payment', 2000, '2026-11-25', method: 'bank');
+        // A deposit only moves money: not a receipt, not a payment.
+        transfer('deposit', 1000, '2026-11-05')->assertCreated();
+        DB::table('cash_transfers')->update(['status' => 'approved']);
+
+        $data = $this->getJson('/api/payment-report/receipt-payment?from=2026-11-01&to=2026-11-30')->assertOk()->json('data');
+
+        // Opening 5,000 + 1,000 − 300; receipts 49,000; payments 25,900; closing 28,800.
+        expect($data['opening']['total'])->toEqual(5700)
+            ->and($data['receipts']['amount'])->toEqual(49000)
+            ->and(array_column($data['receipts']['entries'], 'amount'))->toEqual([40000, 9000])
+            ->and($data['receipts']['entries'][0]['particulars'])->toStartWith('Received from Al Arabia')
+            ->and($data['payments']['amount'])->toEqual(25900)
+            ->and($data['closing']['total'])->toEqual(28800)
+            ->and($data['closing']['cash'] + $data['closing']['bank'] + $data['closing']['mobile_banking'])->toEqual(28800);
+
+        $heads = collect($data['payments']['heads'])->keyBy('label');
+        // In list order, numbered from 2 (note 1 is the receipts); empty active heads too.
+        expect($data['payments']['heads'][0])->toMatchArray(['note' => 2, 'label' => 'Office rent', 'amount' => 3000])
+            ->and($heads['Office rent']['entries'][0]['particulars'])->toBe('Paid to Gulshan office · Rent September · Bill no. R9')
+            ->and($heads['Tea & entertainment']['amount'])->toEqual(200)
+            ->and($heads['Courier & postage']['amount'])->toEqual(0)
+            ->and($heads['Refund to Party']['amount'])->toEqual(700)
+            ->and($heads['Refund to Party']['entries'][0]['particulars'])->toStartWith('Paid to Al Arabia')
+            ->and($heads['Transfer to Malaysia Visa Purpose']['amount'])->toEqual(22000)
+            ->and($heads['Owner loans']['amount'])->toEqual(0)
+            ->and($heads->has('Old head'))->toBeFalse()
+            ->and($heads->where('label', 'Refund to Party'))->toHaveCount(1)
+            ->and($heads->sum('amount'))->toEqual(25900);
+    });
+
+    it('refuses roles without the Payment Report and a range that ends before it starts', function () {
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+        $this->getJson('/api/payment-report/receipt-payment')->assertOk();
+        $this->getJson('/api/payment-report/receipt-payment?from=2026-11-05&to=2026-11-01')->assertUnprocessable();
+
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+        $this->getJson('/api/payment-report/receipt-payment')->assertForbidden();
+    });
+});

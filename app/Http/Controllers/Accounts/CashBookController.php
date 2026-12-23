@@ -11,6 +11,7 @@ use App\Http\Requests\Accounts\LedgerRequest;
 use App\Models\CashSetting;
 use App\Services\CashBook;
 use App\Services\ExpenseReport;
+use App\Services\ReceiptPaymentAccount;
 use App\Support\LocalDate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -89,6 +90,19 @@ class CashBookController extends Controller
             'amount' => $totals['amount'],
             'by_category' => $totals['by_category'],
         ]]);
+    }
+
+    /**
+     * GET /payment-report/receipt-payment?from&to — the Receipt & Payment Account: opening,
+     * receipts, payments by head with their entries, closing (route middleware: the Payment
+     * Report permission). Read only.
+     */
+    public function receiptPayment(LedgerRequest $request, ReceiptPaymentAccount $account): JsonResponse
+    {
+        return response()->json(['data' => $account->report(
+            $request->validated('from'),
+            $request->validated('to'),
+        )]);
     }
 
     /**

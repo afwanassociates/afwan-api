@@ -365,6 +365,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // Its Summary tab: received, paid and remaining in a date range (user, 2026-12-19).
     Route::get('/payment-report/summary', [CashBookController::class, 'rangeSummary'])
         ->middleware('permission:report.payment')->name('payment-report.summary');
+    // Its Receipt & Payment Account, like the accounts team's monthly sheet (user, 2026-12-22).
+    Route::get('/payment-report/receipt-payment', [CashBookController::class, 'receiptPayment'])
+        ->middleware('permission:report.payment')->name('payment-report.receipt-payment');
     // The rates: the Payment Report and the Party Rates page.
     Route::get('/payment-report/rates', [PassportRatesController::class, 'index'])
         ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.rates');
