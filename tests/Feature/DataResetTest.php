@@ -173,6 +173,34 @@ describe('delete all data', function () {
             ->and(DB::table('cash_settings')->where('id', 1)->value('opening_balance'))->toBe('5000.00');
     });
 
+    it('backs up, deletes and restores the expense and owner loan bill copies with the money (user, 2026-12-24)', function () {
+        seedEveryGroup();
+        Storage::disk('local')->put('expense-bills/aaa.pdf', 'expense-bill');
+        Storage::disk('local')->put('owner-loan-bills/bbb.jpg', 'loan-bill');
+        Sanctum::actingAs(User::factory()->superAdmin()->create());
+
+        // The page counts them under both money groups; passports count only their scans.
+        $groups = collect($this->getJson('/api/super-admin/data-reset')->json('data.groups'))->keyBy('key');
+        expect($groups['transactions']['files'])->toBe(2)
+            ->and($groups['accounts']['files'])->toBe(2)
+            ->and($groups['passports']['files'])->toBe(1)
+            ->and($groups['companies']['files'])->toBeNull();
+
+        $this->postJson('/api/super-admin/data-reset', resetPayload(['groups' => ['transactions']]))
+            ->assertOk()
+            ->assertJsonPath('data.files', 2)
+            ->assertJsonPath('data.backups.0.files', 2);
+        expect(Storage::disk('local')->allFiles('expense-bills'))->toBe([])
+            ->and(Storage::disk('local')->allFiles('owner-loan-bills'))->toBe([])
+            ->and(Storage::disk('local')->allFiles('passport-scans'))->toHaveCount(1);
+
+        $this->artisan('app:restore-data-backup', ['file' => 'data-backup-2026-10-25-143005.tar.gz', '--force' => true])
+            ->expectsOutputToContain('Restored 2 file(s)')
+            ->assertSuccessful();
+        expect(Storage::disk('local')->get('expense-bills/aaa.pdf'))->toBe('expense-bill')
+            ->and(Storage::disk('local')->get('owner-loan-bills/bbb.jpg'))->toBe('loan-bill');
+    });
+
     it('turns the references of an old backup into client parties', function () {
         $tables = DataReset::mergeReferences([
             'passport_entries' => [['id' => 1, 'reference_id' => 7], ['id' => 2, 'reference_id' => 3]],
@@ -213,7 +241,7 @@ describe('delete all data', function () {
         $this->getJson('/api/super-admin/data-reset/backups/..%2F.env')->assertNotFound();
 
         $this->artisan('app:restore-data-backup', ['file' => $name, '--force' => true])
-            ->expectsOutputToContain('Restored 1 scan file(s).')
+            ->expectsOutputToContain('Restored 1 file(s) (passport scans and bill copies).')
             ->assertSuccessful();
 
         expect(DB::table('passport_entries')->orderBy('id')->get()->toArray())->toEqual($before['passport_entries'])

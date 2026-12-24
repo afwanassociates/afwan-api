@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\CashReceipt;
 use App\Models\CashSetting;
 use App\Models\Party;
 use App\Models\User;
@@ -364,7 +365,12 @@ describe('cash book', function () {
             ->assertJsonPath('days.*.date', ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04'])
             ->assertJsonPath('days.*.closing', [9000, 11000, 8000, 7500])
             ->assertJsonPath('days.0.lines.0.particulars', "Received from Karim ({$party->code})")
-            ->assertJsonPath('days.0.lines.0.detail', 'Cash · Sonali, Motijheel')
+            // The bank once: on the account line (our account: bank, branch and number), not in the detail.
+            // No receipt type "Cash" on the line: it read like the payment method.
+            ->assertJsonPath('days.0.lines.0.detail', null)
+            ->assertJsonPath('days.0.lines.0.account', 'Bank A/C: Dutch-Bangla Bank, Motijheel · 1001001001')
+            ->assertJsonPath('days.2.lines.0.account', 'Bank A/C: Dutch-Bangla Bank, Motijheel · 1001001001')
+            ->assertJsonMissingPath('days.1.lines.0.account')
             ->assertJsonPath('days.1.lines.0.particulars', 'Deposited from cash in hand')
             ->assertJsonPath('days.1.lines.0.in', 2000)
             ->assertJsonPath('days.2.lines.0.out', 3000)
@@ -378,11 +384,16 @@ describe('cash book', function () {
             ->assertJsonPath('opening_balance', 11000)
             ->assertJsonPath('closing_balance', 7500);
 
+        // An older entry with no account of ours picked: the bank and number typed on it.
+        DB::table('cash_receipts')->where('payment_method', 'bank')->update(['company_bank_account_id' => null, 'bank_account_number' => '1471']);
+        $this->getJson('/api/accounts/cash-book?book=bank')->assertJsonPath('days.0.lines.0.account', 'Bank A/C: Sonali, Motijheel · 1471');
+
         $this->getJson('/api/accounts/cash-book?book=mobile_banking')
             ->assertJsonPath('book', 'mobile_banking')
             ->assertJsonPath('opening_balance', 0)
             ->assertJsonCount(1, 'days')
-            ->assertJsonPath('days.0.lines.0.detail', 'Cash · bKash, 01712345678')
+            ->assertJsonPath('days.0.lines.0.detail', 'bKash, 01712345678')
+            ->assertJsonMissingPath('days.0.lines.0.account')
             ->assertJsonPath('closing_balance', 800);
 
         // The hand cash book is unchanged: the default.
@@ -391,6 +402,10 @@ describe('cash book', function () {
 
         // All together: cash 3600 + bank 7500 + mobile 800. Deposits and withdrawals only move
         // money between them: contra lines, nothing in or out.
+        // Every book shows the bank account of a bank entry, not of a cash one.
+        $this->getJson('/api/accounts/cash-book?book=all')
+            ->assertJsonFragment(['account' => 'Bank A/C: Dutch-Bangla Bank, Motijheel · 1001001001'])
+            ->assertJsonFragment(['account' => 'Bank A/C: Sonali, Motijheel · 1471']);
         $this->getJson('/api/accounts/cash-book?book=all')
             ->assertOk()
             ->assertJsonPath('book', 'all')
@@ -511,7 +526,7 @@ describe('dashboard charts', function () {
         Sanctum::actingAs(User::factory()->accountsHead()->create());
         foreach ([['2026-11-06', 'office_rent', 300], ['2026-12-02', 'salary', 500], ['2026-12-03', 'office_rent', 200], ['2026-12-04', 'stationery', 50]] as $i => [$date, $type, $amount]) {
             DB::table('cash_payments')->insert([
-                'year' => 2026, 'sequence' => 900 + $i, 'payment_no' => "T-{$i}", 'payee_type' => 'other', 'date' => $date, 'amount' => $amount, 'payment_method' => 'cash',
+                'year' => 2026, 'sequence' => 900 + $i, 'payment_no' => "T-{$i}", 'payee_type' => 'other', 'date' => $date, 'amount' => $amount, 'payment_method' => 'cash', 'received_by_name' => 'Landlord',
                 'payment_type' => 'expense', 'expense_category' => $type, 'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
             ]);
         }
@@ -606,5 +621,46 @@ describe('receipt and payment account', function () {
 
         Sanctum::actingAs(User::factory()->dataEntry()->create());
         $this->getJson('/api/payment-report/receipt-payment')->assertForbidden();
+    });
+});
+
+describe('cash management summary (user, 2026-12-24)', function () {
+    it('counts each kind of receipt by status in the period, and gives the money today, to the accounts team', function () {
+        CashReceipt::factory()->create(['date' => '2026-10-02', 'amount' => 500, 'status' => 'approved']);
+        CashReceipt::factory()->create(['date' => '2026-10-03', 'amount' => 700, 'status' => 'approved']);
+        CashReceipt::factory()->create(['date' => '2026-10-03', 'amount' => 90, 'status' => 'pending']);
+        CashReceipt::factory()->create(['date' => '2026-10-04', 'amount' => 40, 'status' => 'rejected']);
+        CashReceipt::factory()->create(['date' => '2026-10-04', 'amount' => 999, 'status' => 'cancelled']);
+        CashReceipt::factory()->create(['date' => '2026-11-01', 'amount' => 300, 'status' => 'approved']);
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        foreach ([['2026-10-03', 200], ['2026-11-02', 100]] as [$date, $amount]) {
+            $this->postJson('/api/accounts/cash-payments', [
+                'date' => $date, 'payee_type' => 'other', 'payee_name' => 'Landlord', 'payment_type' => 'expense',
+                'expense_category' => 'office_rent', 'purpose' => 'Rent', 'amount' => $amount, 'payment_method' => 'cash', 'received_by_name' => 'Landlord',
+            ])->assertCreated();
+        }
+        DB::table('cash_payments')->update(['status' => 'approved', 'approved_at' => now()]);
+        Sanctum::actingAs(User::factory()->accounts()->create());
+
+        $this->getJson('/api/accounts/cash-summary')
+            ->assertOk()
+            ->assertJsonPath('data.receipts.approved', ['count' => 3, 'amount' => 1500])
+            ->assertJsonPath('data.receipts.pending', ['count' => 1, 'amount' => 90])
+            ->assertJsonPath('data.receipts.returned', ['count' => 1, 'amount' => 40])
+            ->assertJsonPath('data.payments.approved', ['count' => 2, 'amount' => 300])
+            // What the approved payments were for: they add up to the approved amount.
+            ->assertJsonPath('data.payments_breakdown.expenses', 300)
+            ->assertJsonPath('data.payments_breakdown.refunds', 0)
+            ->assertJsonPath('data.transfers.pending.count', 0)
+            ->assertJsonPath('data.money.total_received', 1500);
+
+        $this->getJson('/api/accounts/cash-summary?from=2026-10-01&to=2026-10-31')
+            ->assertJsonPath('data.from', '2026-10-01')
+            ->assertJsonPath('data.receipts.approved', ['count' => 2, 'amount' => 1200])
+            ->assertJsonPath('data.payments_breakdown.expenses', 200);
+        $this->getJson('/api/accounts/cash-summary?from=2026-10-31&to=2026-10-01')->assertJsonValidationErrors('to');
+
+        Sanctum::actingAs(User::factory()->dataEntry()->create());
+        $this->getJson('/api/accounts/cash-summary')->assertForbidden();
     });
 });

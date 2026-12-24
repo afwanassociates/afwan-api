@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Enums\UserRole;
+use App\Services\DataReset;
 use App\Services\PassportScanService;
 use App\Support\Settings;
 use Illuminate\Console\Attributes\Description;
@@ -187,6 +188,11 @@ class ResetBusinessData extends Command
         $this->truncate($clear);
         $removed = $this->clearScans();
         $this->line("Deleted {$removed} file(s) under ".self::SCAN_FOLDER.'/.');
+        // The cleared payments' and owner loan bills' copies (user, 2026-12-24).
+        foreach (DataReset::BILL_FOLDERS as $folder) {
+            $removed = $this->clearFolder($folder);
+            $this->line("Deleted {$removed} file(s) under {$folder}/.");
+        }
 
         $this->call('optimize:clear');
 
@@ -230,7 +236,9 @@ class ResetBusinessData extends Command
                 $rows[] = [$list, $table, in_array($table, $existing, true) ? DB::table($table)->count() : '(no table)'];
             }
         }
-        $rows[] = ['CLEAR', 'files: '.self::SCAN_FOLDER.'/', count($this->disk()->allFiles(self::SCAN_FOLDER))];
+        foreach ([self::SCAN_FOLDER, ...DataReset::BILL_FOLDERS] as $folder) {
+            $rows[] = ['CLEAR', "files: {$folder}/", count($this->disk()->allFiles($folder))];
+        }
 
         $this->newLine();
         $this->line("<info>Row counts {$when}</info>");
@@ -342,6 +350,22 @@ class ResetBusinessData extends Command
     }
 
     /**
+     * Deletes everything under a bill copy folder and keeps the folder itself.
+     */
+    protected function clearFolder(string $folder): int
+    {
+        $disk = $this->disk();
+        $files = $disk->allFiles($folder);
+
+        $disk->delete($files);
+        foreach ($disk->directories($folder) as $directory) {
+            $disk->deleteDirectory($directory);
+        }
+
+        return count($files);
+    }
+
+    /**
      * Deletes everything under the scan folder and keeps the folder itself.
      */
     protected function clearScans(): int
@@ -382,8 +406,10 @@ class ResetBusinessData extends Command
             }
         }
 
-        if ($this->disk()->allFiles(self::SCAN_FOLDER) !== []) {
-            $errors[] = 'Files are left under '.self::SCAN_FOLDER.'/.';
+        foreach ([self::SCAN_FOLDER, ...DataReset::BILL_FOLDERS] as $folder) {
+            if ($this->disk()->allFiles($folder) !== []) {
+                $errors[] = "Files are left under {$folder}/.";
+            }
         }
 
         if ($errors !== []) {

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Casts\AsExpenseCategory;
+use App\Enums\CashHandover;
 use App\Enums\CashPaymentType;
 use App\Enums\MobileBankingProvider;
 use App\Enums\PayeeType;
@@ -21,7 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * purpose). Write through App\Services\CashPaymentService, which keeps the
  * ledger line in step and the cash in hand from going negative.
  */
-#[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'malaysia_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'mobile_provider', 'mobile_number', 'received_by_name', 'received_by_mobile', 'received_by_nid_passport', 'note'])]
+#[Fillable(['date', 'payee_type', 'party_id', 'recruitment_agent_id', 'malaysia_agent_id', 'payee_name', 'payment_type', 'expense_category', 'purpose', 'bill_no', 'amount', 'payment_method', 'cash_handover', 'company_bank_account_id', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_number', 'deposit_slip_no', 'mobile_provider', 'mobile_number', 'mobile_trx_id', 'received_by_name', 'received_by_mobile', 'received_by_nid_passport', 'note'])]
 class CashPayment extends Model
 {
     use HasApproval, HasEditRequests;
@@ -40,6 +41,7 @@ class CashPayment extends Model
             'amount' => 'decimal:2',
             'payment_method' => PaymentMethod::class,
             'mobile_provider' => MobileBankingProvider::class,
+            'cash_handover' => CashHandover::class,
             'expense_category' => AsExpenseCategory::class,
         ];
     }

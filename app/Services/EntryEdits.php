@@ -466,6 +466,9 @@ class EntryEdits
             'company_bank_account_id' => 'Our bank account',
             'channel' => 'Bank or mobile banking',
             'received_by_nid_passport' => 'Received by NID / Passport',
+            'cash_handover' => 'Cash given',
+            'deposit_slip_no' => 'Deposit slip no.',
+            'mobile_trx_id' => 'Transaction ID',
             default => ucfirst(str_replace('_', ' ', preg_replace('/_id$/', '', $key))),
         };
     }

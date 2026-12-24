@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Accounts;
 
+use App\Enums\CashHandover;
 use App\Enums\CashPaymentType;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
@@ -29,7 +30,7 @@ class StoreCashPaymentRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        foreach (['payee_name', 'purpose', 'bill_no', 'bank_name', 'bank_branch', 'bank_account_name', 'received_by_name', 'note'] as $field) {
+        foreach (['payee_name', 'purpose', 'bill_no', 'bank_name', 'bank_branch', 'bank_account_name', 'deposit_slip_no', 'mobile_trx_id', 'received_by_name', 'note'] as $field) {
             if (is_string($this->input($field))) {
                 $this->merge([$field => Normalize::name($this->input($field)) ?: null]);
             }
@@ -60,6 +61,12 @@ class StoreCashPaymentRequest extends FormRequest
         $currentAgentId = $this->payment()?->recruitment_agent_id;
         $isMalaysiaAgent = $payee === PayeeType::MalaysiaAgent;
         $currentMalaysiaAgentId = $this->payment()?->malaysia_agent_id;
+        // How a cash payment was given (user, 2026-12-24): handed over unless chosen.
+        $handover = $this->input('payment_method') === PaymentMethod::Cash->value
+            ? CashHandover::tryFrom((string) $this->input('cash_handover')) ?? CashHandover::Handed
+            : null;
+        $needsBank = $this->input('payment_method') === PaymentMethod::Bank->value || $handover === CashHandover::BankDeposit;
+        $bankRequired = $needsBank ? 'required' : 'nullable';
         $allowedTypes = $payee ? array_map(fn (CashPaymentType $t) => $t->value, $payee->paymentTypes()) : CashPaymentType::values();
 
         return [
@@ -99,14 +106,17 @@ class StoreCashPaymentRequest extends FormRequest
             'bill_no' => ['nullable', 'string', 'max:50'],
             'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:'.StorePartyRequest::MAX_AMOUNT],
             'payment_method' => ['required', Rule::in(PaymentMethod::values())],
-            'bank_name' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
-            'bank_branch' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
-            'bank_account_name' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:150'],
-            'bank_account_number' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Bank->value, 'string', 'max:30', 'regex:/^[0-9A-Za-z-]+$/'],
+            'cash_handover' => ['nullable', Rule::in(CashHandover::values())],
+            'bank_name' => [$bankRequired, 'string', 'max:150'],
+            'bank_branch' => [$bankRequired, 'string', 'max:150'],
+            'bank_account_name' => [$bankRequired, 'string', 'max:150'],
+            'bank_account_number' => [$bankRequired, 'string', 'max:30', 'regex:/^[0-9A-Za-z-]+$/'],
+            'deposit_slip_no' => ['nullable', 'string', 'max:50'],
             ...$this->companyBankAccountRules($this->payment()?->company_bank_account_id),
-            ...$this->mobileBankingRules(),
-            // Cash in hand: who took the cash (user, 2026-12-15).
-            'received_by_name' => ['nullable', 'required_if:payment_method,'.PaymentMethod::Cash->value, 'string', 'max:150'],
+            ...$this->mobileBankingRules($handover === CashHandover::MobileSend),
+            'mobile_trx_id' => ['nullable', 'string', 'max:50'],
+            // Cash handed over: who took the cash (user, 2026-12-15).
+            'received_by_name' => [$handover === CashHandover::Handed ? 'required' : 'nullable', 'string', 'max:150'],
             'received_by_mobile' => ['nullable', 'string', 'regex:/^01[3-9]\d{8}$/'],
             'received_by_nid_passport' => ['nullable', 'string', 'max:50'],
             'note' => ['nullable', 'string', 'max:500'],
@@ -190,12 +200,13 @@ class StoreCashPaymentRequest extends FormRequest
             'purpose.required' => 'Enter the purpose (e.g. office rent).',
             'amount.required' => 'Enter the amount.',
             'amount.gt' => 'The amount must be more than 0.',
-            'bank_name.required_if' => 'Enter the bank name.',
-            'bank_branch.required_if' => 'Enter the branch name.',
-            'bank_account_name.required_if' => 'Enter the bank account name.',
-            'bank_account_number.required_if' => 'Enter the bank account number.',
+            'cash_handover.in' => 'Choose how the cash was given.',
+            'bank_name.required' => 'Enter the bank name.',
+            'bank_branch.required' => 'Enter the branch name.',
+            'bank_account_name.required' => 'Enter the bank account name.',
+            'bank_account_number.required' => 'Enter the bank account number.',
             'bank_account_number.regex' => 'Use only digits, letters and dashes.',
-            'received_by_name.required_if' => 'Enter the name of who received the cash.',
+            'received_by_name.required' => 'Enter the name of who received the cash.',
             'received_by_mobile.regex' => 'Enter an 11-digit mobile number (01XXXXXXXXX).',
             ...$this->companyBankAccountMessages('was paid from'),
             ...$this->mobileBankingMessages(),

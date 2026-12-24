@@ -27,6 +27,8 @@ class ListCashPaymentsRequest extends FormRequest
             'payee_type' => ['sometimes', 'nullable', Rule::in(PayeeType::values())],
             'payment_type' => ['sometimes', 'nullable', Rule::in(CashPaymentType::values())],
             'payment_method' => ['sometimes', 'nullable', Rule::in(PaymentMethod::values())],
+            // An expense type's key (user, 2026-12-24); a deactivated one still finds its entries.
+            'expense_category' => ['sometimes', 'nullable', 'string', 'max:30'],
             'status' => ['sometimes', 'nullable', Rule::in(ApprovalStatus::values())],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:300'],
         ];

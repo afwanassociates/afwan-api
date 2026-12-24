@@ -4,7 +4,9 @@ use App\Models\CashPayment;
 use App\Models\Party;
 use App\Models\PartyTransaction;
 use App\Models\User;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 
 /** Put cash in hand: an approved cash receipt from a fresh party. */
@@ -63,6 +65,68 @@ describe('cash payments', function () {
         $this->postJson('/api/accounts/cash-payments', [...$base, ...cashReceiver(), 'payment_method' => 'bank', 'company_bank_account_id' => ourBankAccountId(),
             'bank_name' => 'City Bank', 'bank_branch' => 'Feni', 'bank_account_name' => 'Rahman', 'bank_account_number' => '777'])
             ->assertCreated()->assertJsonPath('data.received_by_name', null);
+    });
+
+    it('pays cash by depositing it into their bank or sending it by mobile banking: only our cash goes down (user, 2026-12-24)', function () {
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        receiveCash(10000);
+        $base = paymentPayload();
+        unset($base['received_by_name'], $base['received_by_mobile'], $base['received_by_nid_passport']);
+
+        // Deposited to their bank: their bank details are needed, no receiver.
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'bank_deposit'])
+            ->assertJsonValidationErrors([
+                'bank_name' => 'Enter the bank name.',
+                'bank_account_number' => 'Enter the bank account number.',
+            ])
+            ->assertJsonMissingValidationErrors(['received_by_name', 'company_bank_account_id', 'deposit_slip_no']);
+        $deposit = $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'bank_deposit', 'amount' => 3000,
+            'bank_name' => 'City Bank', 'bank_branch' => 'Feni', 'bank_account_name' => 'Rahman', 'bank_account_number' => '7 7 7', 'deposit_slip_no' => ' 5521 ',
+            'mobile_provider' => 'bkash', 'mobile_number' => '01712345678', 'received_by_name' => 'Karim'])
+            ->assertCreated()
+            ->assertJsonPath('data.payment_method', 'cash')
+            ->assertJsonPath('data.cash_handover', 'bank_deposit')
+            ->assertJsonPath('data.cash_handover_label', 'Deposited to their bank')
+            ->assertJsonPath('data.bank_account_number', '777')
+            ->assertJsonPath('data.deposit_slip_no', '5521')
+            // What does not belong to a deposit is not kept.
+            ->assertJsonPath('data.mobile_number', null)
+            ->assertJsonPath('data.received_by_name', null);
+        expect(CashPayment::query()->find($deposit->json('data.id'))->company_bank_account_id)->toBeNull();
+
+        // Sent by mobile banking: the service and their number are needed.
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'mobile_send'])
+            ->assertJsonValidationErrors(['mobile_provider' => 'Choose the mobile banking service.', 'mobile_number' => 'Enter the mobile banking number.'])
+            ->assertJsonMissingValidationErrors(['received_by_name', 'mobile_trx_id']);
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'mobile_send', 'amount' => 2000,
+            'mobile_provider' => 'bkash', 'mobile_number' => '01712-345678', 'mobile_trx_id' => '9KD7X2', 'bank_name' => 'City Bank'])
+            ->assertCreated()
+            ->assertJsonPath('data.cash_handover', 'mobile_send')
+            ->assertJsonPath('data.mobile_number', '01712345678')
+            ->assertJsonPath('data.mobile_trx_id', '9KD7X2')
+            ->assertJsonPath('data.bank_name', null);
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'thrown'])
+            ->assertJsonValidationErrors(['cash_handover' => 'Choose how the cash was given.']);
+
+        // Handed over stays the default; not a cash payment, nothing is kept.
+        $this->postJson('/api/accounts/cash-payments', [...$base, ...cashReceiver(), 'amount' => 100])
+            ->assertCreated()->assertJsonPath('data.cash_handover', 'handed');
+        fundAccount(5000);
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'payment_method' => 'bank', 'cash_handover' => 'mobile_send', 'company_bank_account_id' => ourBankAccountId(),
+            'bank_name' => 'City Bank', 'bank_branch' => 'Feni', 'bank_account_name' => 'Rahman', 'bank_account_number' => '777'])
+            ->assertCreated()->assertJsonPath('data.cash_handover', null);
+
+        approveAllAccountsEntries();
+        // Only cash went down for the deposit and the send; the bank only for its own payment.
+        financeSummary()
+            ->assertJsonPath('data.cash_in_hand', 10000 - 3000 - 2000 - 100)
+            ->assertJsonPath('data.bank_balance', 5000 - 500)
+            ->assertJsonPath('data.mobile_banking_balance', 0);
+        $lines = collect($this->getJson('/api/accounts/cash-book?from=2026-10-10&to=2026-10-10')->json('days.0.lines'));
+        expect($lines->pluck('account')->filter()->values()->all())->toBe([
+            'Deposited to: City Bank, Feni · 777 · Slip 5521',
+            'Sent by bKash: 01712345678 · TrxID 9KD7X2',
+        ]);
     });
 
     it('pays another payee as an expense, numbered per year, with no ledger line', function () {
@@ -345,5 +409,105 @@ describe('cash payments', function () {
         $this->getJson('/api/accounts/cash-payments?q=karim')->assertJsonPath('data.*.payment_type', ['refund']);
         $this->getJson('/api/accounts/cash-payments?q=office rent')->assertJsonPath('meta.totals.count', 2);
         $this->getJson('/api/accounts/cash-payments?payee_type=other&payment_method=cash')->assertJsonPath('meta.totals.amount', 100);
+    });
+
+    it('filters by expense type (user, 2026-12-24)', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(5000);
+        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 100]))->assertCreated();
+        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 250, 'expense_category' => 'utility_bill']))->assertCreated();
+        $this->postJson('/api/accounts/cash-payments', paymentPayload(['amount' => 40, 'expense_category' => 'utility_bill']))->assertCreated();
+        approveAllAccountsEntries();
+
+        $this->getJson('/api/accounts/cash-payments?expense_category=utility_bill')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('meta.totals.amount', 290);
+        $this->getJson('/api/accounts/cash-payments?expense_category=office_rent')->assertJsonPath('meta.totals.amount', 100);
+        $this->getJson('/api/accounts/cash-payments?expense_category=lottery')->assertJsonPath('meta.total', 0);
+        $this->getJson('/api/accounts/cash-payments?expense_category='.str_repeat('x', 31))->assertJsonValidationErrors('expense_category');
+    });
+});
+
+describe('expense bill copy (user, 2026-12-24)', function () {
+    it('uploads, shows, replaces and removes an optional bill copy on an expense', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(5000);
+        $id = $this->postJson('/api/accounts/cash-payments', paymentPayload())->assertCreated()
+            ->assertJsonPath('data.bill_copy', null)->json('data.id');
+
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => fakeScan('png', 'rent-bill.png')], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.bill_copy.name', 'rent-bill.png')
+            ->assertJsonPath('data.bill_copy.mime', 'image/png');
+        $first = CashPayment::findOrFail($id)->bill_copy_path;
+        expect($first)->toStartWith('expense-bills/');
+        Storage::disk('local')->assertExists($first);
+        $this->get("/api/accounts/cash-payments/{$id}/bill-copy")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->getJson("/api/accounts/cash-payments/{$id}")->assertJsonPath('data.bill_copy.name', 'rent-bill.png');
+
+        // Replacing drops the old file.
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => fakeScan('pdf', 'rent.pdf')], ['Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('data.bill_copy.mime', 'application/pdf');
+        Storage::disk('local')->assertMissing($first);
+        $second = CashPayment::findOrFail($id)->bill_copy_path;
+
+        $this->deleteJson("/api/accounts/cash-payments/{$id}/bill-copy")->assertOk()->assertJsonPath('data.bill_copy', null);
+        Storage::disk('local')->assertMissing($second);
+        $this->getJson("/api/accounts/cash-payments/{$id}/bill-copy")->assertNotFound();
+    });
+
+    it('takes only a JPG, PNG or PDF of 5 MB or less, and only on an expense', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(5000);
+        $id = $this->postJson('/api/accounts/cash-payments', paymentPayload())->json('data.id');
+        $headers = ['Accept' => 'application/json'];
+
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", [], $headers)->assertJsonValidationErrors(['copy' => 'Choose the bill copy']);
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => UploadedFile::fake()->createWithContent('bill.txt', 'hello')], $headers)
+            ->assertJsonValidationErrors('copy');
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => fakeScan('jpg', 'big.jpg', 5200)], $headers)
+            ->assertJsonValidationErrors(['copy' => '5 MB']);
+
+        $party = Party::factory()->create();
+        $refund = $this->postJson('/api/accounts/cash-payments', paymentPayload(['payee_type' => 'client', 'party_id' => $party->id, 'payment_type' => 'refund']))->json('data.id');
+        $this->post("/api/accounts/cash-payments/{$refund}/bill-copy", ['copy' => fakeScan('png')], $headers)
+            ->assertJsonValidationErrors(['copy' => 'Only an expense']);
+    });
+
+    it('locks the copy once approved, but still shows it; deleting the payment deletes the file', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(5000);
+        $id = $this->postJson('/api/accounts/cash-payments', paymentPayload())->json('data.id');
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => fakeScan('png')], ['Accept' => 'application/json'])->assertOk();
+        $path = CashPayment::findOrFail($id)->bill_copy_path;
+        approveAllAccountsEntries();
+
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => fakeScan('png')], ['Accept' => 'application/json'])->assertForbidden();
+        $this->deleteJson("/api/accounts/cash-payments/{$id}/bill-copy")->assertForbidden();
+        Sanctum::actingAs(User::factory()->accountsHead()->create());
+        $this->get("/api/accounts/cash-payments/{$id}/bill-copy")->assertOk();
+        Storage::disk('local')->assertExists($path);
+
+        // A pending one, deleted with its copy.
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        $other = $this->postJson('/api/accounts/cash-payments', paymentPayload())->json('data.id');
+        $this->post("/api/accounts/cash-payments/{$other}/bill-copy", ['copy' => fakeScan('jpg')], ['Accept' => 'application/json'])->assertOk();
+        $otherPath = CashPayment::findOrFail($other)->bill_copy_path;
+        $this->deleteJson("/api/accounts/cash-payments/{$other}")->assertNoContent();
+        Storage::disk('local')->assertMissing($otherPath);
+    });
+
+    it('drops the copy when the payment stops being an expense', function () {
+        Sanctum::actingAs(User::factory()->accounts()->create());
+        receiveCash(5000);
+        $id = $this->postJson('/api/accounts/cash-payments', paymentPayload())->json('data.id');
+        $this->post("/api/accounts/cash-payments/{$id}/bill-copy", ['copy' => fakeScan('png')], ['Accept' => 'application/json'])->assertOk();
+        $path = CashPayment::findOrFail($id)->bill_copy_path;
+
+        $party = Party::factory()->create();
+        $this->putJson("/api/accounts/cash-payments/{$id}", paymentPayload(['payee_type' => 'client', 'party_id' => $party->id, 'payment_type' => 'refund']))
+            ->assertOk()->assertJsonPath('data.bill_copy', null);
+        Storage::disk('local')->assertMissing($path);
     });
 });

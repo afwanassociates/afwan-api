@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ApprovalStatus;
+use App\Enums\CashHandover;
 use App\Enums\CashPaymentType;
 use App\Enums\PayeeType;
 use App\Enums\PaymentMethod;
@@ -102,6 +103,12 @@ class CashPaymentService
         $isBank = $data['payment_method'] === PaymentMethod::Bank->value;
         $isMobile = $data['payment_method'] === PaymentMethod::MobileBanking->value;
         $isCash = $data['payment_method'] === PaymentMethod::Cash->value;
+        // A cash payment handed over, deposited into their bank or sent by mobile banking
+        // (user, 2026-12-24): only our cash goes down; the bank or wallet fields name theirs.
+        $handover = $isCash ? CashHandover::tryFrom((string) ($data['cash_handover'] ?? '')) ?? CashHandover::Handed : null;
+        $isDeposit = $handover === CashHandover::BankDeposit;
+        $isSend = $handover === CashHandover::MobileSend;
+        $isHanded = $handover === CashHandover::Handed;
         $isOther = $data['payee_type'] === PayeeType::Other->value;
         $isAgent = $data['payee_type'] === PayeeType::Agent->value;
         // An agent payment keeps the agent's name as it was (cash book, approvals).
@@ -127,17 +134,20 @@ class CashPaymentService
             'bill_no' => $isOther ? ($data['bill_no'] ?? null) : null,
             'amount' => $data['amount'],
             'payment_method' => $data['payment_method'],
+            'cash_handover' => $handover,
             // Our account the money left from, and the receiver's bank (user, 2026-12-14).
             'company_bank_account_id' => $isBank ? ($data['company_bank_account_id'] ?? null) : null,
-            'bank_name' => $isBank ? $data['bank_name'] : null,
-            'bank_branch' => $isBank ? $data['bank_branch'] : null,
-            'bank_account_name' => $isBank ? $data['bank_account_name'] : null,
-            'bank_account_number' => $isBank ? $data['bank_account_number'] : null,
-            'mobile_provider' => $isMobile ? $data['mobile_provider'] : null,
-            'mobile_number' => $isMobile ? $data['mobile_number'] : null,
-            'received_by_name' => $isCash ? ($data['received_by_name'] ?? null) : null,
-            'received_by_mobile' => $isCash ? ($data['received_by_mobile'] ?? null) : null,
-            'received_by_nid_passport' => $isCash ? ($data['received_by_nid_passport'] ?? null) : null,
+            'bank_name' => $isBank || $isDeposit ? $data['bank_name'] : null,
+            'bank_branch' => $isBank || $isDeposit ? $data['bank_branch'] : null,
+            'bank_account_name' => $isBank || $isDeposit ? $data['bank_account_name'] : null,
+            'bank_account_number' => $isBank || $isDeposit ? $data['bank_account_number'] : null,
+            'deposit_slip_no' => $isDeposit ? ($data['deposit_slip_no'] ?? null) : null,
+            'mobile_provider' => $isMobile || $isSend ? $data['mobile_provider'] : null,
+            'mobile_number' => $isMobile || $isSend ? $data['mobile_number'] : null,
+            'mobile_trx_id' => $isSend ? ($data['mobile_trx_id'] ?? null) : null,
+            'received_by_name' => $isHanded ? ($data['received_by_name'] ?? null) : null,
+            'received_by_mobile' => $isHanded ? ($data['received_by_mobile'] ?? null) : null,
+            'received_by_nid_passport' => $isHanded ? ($data['received_by_nid_passport'] ?? null) : null,
             'note' => $data['note'] ?? null,
         ];
     }

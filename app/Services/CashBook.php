@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Enums\ApprovalStatus;
+use App\Enums\CashHandover;
+use App\Enums\CashReceiptType;
 use App\Enums\PaymentMethod;
 use App\Enums\TransferDirection;
 use App\Models\CashPayment;
@@ -494,13 +496,13 @@ class CashBook
 
         foreach ($range(CashReceipt::query()->approved()->where('payment_method', $cash)->with('party'))->get() as $r) {
             $lines[] = $this->line($r, 'receipt', $r->receipt_no, 'Received from '.$r->party->name.' ('.$r->party->code.')',
-                $r->receipt_type->label().($r->note ? ' · '.$r->note : ''), self::cents($r->amount), 0, $r->party_id);
+                implode(' · ', array_filter([self::typeOf($r), $r->note])) ?: null, self::cents($r->amount), 0, $r->party_id);
         }
 
         foreach ($range(CashPayment::query()->approved()->where('payment_method', $cash)->with('party'))->get() as $p) {
             $who = $p->party ? $p->party->name.' ('.$p->party->code.')' : $p->payee_name;
             $detail = $p->summary().($p->note ? ' · '.$p->note : '');
-            $lines[] = $this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id);
+            $lines[] = self::withAccount($this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id), $p);
         }
 
         foreach ($range(CashTransfer::query()->approved())->get() as $t) {
@@ -508,9 +510,9 @@ class CashBook
                 ? $t->mobile_provider?->label().' '.$t->mobile_number
                 : $t->bank_name.', '.$t->bank_branch;
             $isWithdrawal = $t->direction === TransferDirection::Withdrawal;
-            $lines[] = $this->line($t, 'transfer', $t->transfer_no,
+            $lines[] = self::withAccount($this->line($t, 'transfer', $t->transfer_no,
                 $isWithdrawal ? 'Withdrawn from '.$bank : 'Deposited to '.$bank, $t->note,
-                $isWithdrawal ? self::cents($t->amount) : 0, $isWithdrawal ? 0 : self::cents($t->amount), null);
+                $isWithdrawal ? self::cents($t->amount) : 0, $isWithdrawal ? 0 : self::cents($t->amount), null), $t);
         }
 
         return self::inBookOrder($lines);
@@ -548,24 +550,24 @@ class CashBook
 
         $lines = [];
 
-        foreach ($range(CashReceipt::query()->approved()->where('payment_method', $account->value)->with('party'))->get() as $r) {
-            $detail = implode(' · ', array_filter([$r->receipt_type->label(), self::accountOf($r), $r->note]));
-            $lines[] = $this->line($r, 'receipt', $r->receipt_no, 'Received from '.$r->party->name.' ('.$r->party->code.')',
-                $detail, self::cents($r->amount), 0, $r->party_id);
+        foreach ($range(CashReceipt::query()->approved()->where('payment_method', $account->value)->with(['party', 'companyBankAccount']))->get() as $r) {
+            $detail = implode(' · ', array_filter([self::typeOf($r), self::walletOf($r), $r->note])) ?: null;
+            $lines[] = self::withAccount($this->line($r, 'receipt', $r->receipt_no, 'Received from '.$r->party->name.' ('.$r->party->code.')',
+                $detail, self::cents($r->amount), 0, $r->party_id), $r);
         }
 
-        foreach ($range(CashPayment::query()->approved()->where('payment_method', $account->value)->with('party'))->get() as $p) {
+        foreach ($range(CashPayment::query()->approved()->where('payment_method', $account->value)->with(['party', 'companyBankAccount']))->get() as $p) {
             $who = $p->party ? $p->party->name.' ('.$p->party->code.')' : $p->payee_name;
-            $detail = implode(' · ', array_filter([$p->summary(), self::accountOf($p), $p->note]));
-            $lines[] = $this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id);
+            $detail = implode(' · ', array_filter([$p->summary(), self::walletOf($p), $p->note]));
+            $lines[] = self::withAccount($this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id), $p);
         }
 
         foreach ($range(CashTransfer::query()->approved()->where('channel', $account->value))->get() as $t) {
             $isDeposit = $t->direction === TransferDirection::Deposit;
             $detail = implode(' · ', array_filter([self::accountOf($t), $t->note]));
-            $lines[] = $this->line($t, 'transfer', $t->transfer_no,
+            $lines[] = self::withAccount($this->line($t, 'transfer', $t->transfer_no,
                 $isDeposit ? 'Deposited from cash in hand' : 'Withdrawn to cash in hand', $detail ?: null,
-                $isDeposit ? self::cents($t->amount) : 0, $isDeposit ? 0 : self::cents($t->amount), null);
+                $isDeposit ? self::cents($t->amount) : 0, $isDeposit ? 0 : self::cents($t->amount), null), $t);
         }
 
         return self::inBookOrder($lines);
@@ -587,29 +589,92 @@ class CashBook
 
         $lines = [];
 
-        foreach ($range(CashReceipt::query()->approved()->with('party'))->get() as $r) {
-            $detail = implode(' · ', array_filter([$r->receipt_type->label(), $r->payment_method === PaymentMethod::Cash ? null : self::accountOf($r), $r->note]));
-            $lines[] = [...$this->line($r, 'receipt', $r->receipt_no, 'Received from '.$r->party->name.' ('.$r->party->code.')',
-                $detail, self::cents($r->amount), 0, $r->party_id), 'via' => $r->payment_method->label()];
+        foreach ($range(CashReceipt::query()->approved()->with(['party', 'companyBankAccount']))->get() as $r) {
+            $detail = implode(' · ', array_filter([self::typeOf($r), self::walletOf($r), $r->note])) ?: null;
+            $lines[] = self::withAccount([...$this->line($r, 'receipt', $r->receipt_no, 'Received from '.$r->party->name.' ('.$r->party->code.')',
+                $detail, self::cents($r->amount), 0, $r->party_id), 'via' => $r->payment_method->label()], $r);
         }
 
-        foreach ($range(CashPayment::query()->approved()->with('party'))->get() as $p) {
+        foreach ($range(CashPayment::query()->approved()->with(['party', 'companyBankAccount']))->get() as $p) {
             $who = $p->party ? $p->party->name.' ('.$p->party->code.')' : $p->payee_name;
-            $detail = implode(' · ', array_filter([$p->summary(), $p->payment_method === PaymentMethod::Cash ? null : self::accountOf($p), $p->note]));
-            $lines[] = [...$this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id),
-                'via' => $p->payment_method->label()];
+            $detail = implode(' · ', array_filter([$p->summary(), self::walletOf($p), $p->note]));
+            $lines[] = self::withAccount([...$this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id),
+                'via' => $p->payment_method->label()], $p);
         }
 
         foreach ($range(CashTransfer::query()->approved())->get() as $t) {
             $isDeposit = $t->direction === TransferDirection::Deposit;
             $account = $t->channel->label();
             $detail = implode(' · ', array_filter(['Contra: ৳'.number_format((float) $t->amount, 2).' moved, total unchanged', self::accountOf($t), $t->note]));
-            $lines[] = [...$this->line($t, 'transfer', $t->transfer_no,
+            $lines[] = self::withAccount([...$this->line($t, 'transfer', $t->transfer_no,
                 $isDeposit ? 'Deposited from cash in hand to '.strtolower($account) : 'Withdrawn from '.strtolower($account).' to cash in hand',
-                $detail, 0, 0, null), 'via' => $isDeposit ? 'Cash in hand → '.$account : $account.' → Cash in hand', 'contra' => self::money(self::cents($t->amount))];
+                $detail, 0, 0, null), 'via' => $isDeposit ? 'Cash in hand → '.$account : $account.' → Cash in hand', 'contra' => self::money(self::cents($t->amount))], $t);
         }
 
         return self::inBookOrder($lines);
+    }
+
+    /**
+     * Every book shows, on one line under the detail (user, 2026-12-24), the bank account of a
+     * bank receipt or payment ("Bank A/C: DUTCH BANGLA BANK PLC, BASHUNDARA · 1471570022442") and
+     * where a cash payment went when it was not handed over. A deposit or withdrawal already
+     * names its bank and has no account number, so it gets none.
+     *
+     * @param  array<string, mixed>  $line
+     * @return array<string, mixed>
+     */
+    private static function withAccount(array $line, CashReceipt|CashPayment|CashTransfer $voucher): array
+    {
+        $text = $voucher instanceof CashTransfer ? null : self::accountLine($voucher);
+
+        return $text !== null ? [...$line, 'account' => $text] : $line;
+    }
+
+    /**
+     * The line itself: "Bank A/C: …" for a bank entry, and for a cash payment deposited into
+     * the payee's bank or sent by mobile banking, where it went (user, 2026-12-24).
+     */
+    private static function accountLine(CashReceipt|CashPayment $voucher): ?string
+    {
+        $join = fn (array $parts) => implode(' · ', array_filter($parts)) ?: null;
+        $theirBank = fn () => $join([implode(', ', array_filter([$voucher->bank_name, $voucher->bank_branch])), $voucher->bank_account_number]);
+
+        if ($voucher->payment_method === PaymentMethod::Bank) {
+            // Our account picked on the entry; entries saved before that keep what was typed on them.
+            $ours = $voucher->companyBankAccount;
+            $account = $ours
+                ? $join([implode(', ', array_filter([$ours->bank_name, $ours->branch])), $ours->account_number])
+                : $theirBank();
+
+            return $account ? 'Bank A/C: '.$account : null;
+        }
+        if (! $voucher instanceof CashPayment) {
+            return null;
+        }
+
+        return match ($voucher->cash_handover) {
+            CashHandover::BankDeposit => 'Deposited to: '.$join([$theirBank(), $voucher->deposit_slip_no ? 'Slip '.$voucher->deposit_slip_no : null]),
+            CashHandover::MobileSend => 'Sent by '.$voucher->mobile_provider?->label().': '.$join([$voucher->mobile_number, $voucher->mobile_trx_id ? 'TrxID '.$voucher->mobile_trx_id : null]),
+            default => null,
+        };
+    }
+
+    /**
+     * A receipt's type for its detail: only "Loan return" is shown. Ordinary money received is
+     * type "Cash", which read like the payment method on a bank line (user, 2026-12-24).
+     */
+    private static function typeOf(CashReceipt $receipt): ?string
+    {
+        return $receipt->receipt_type === CashReceiptType::Cash ? null : $receipt->receipt_type->label();
+    }
+
+    /**
+     * The mobile wallet of a mobile banking receipt or payment, for its detail (a bank one
+     * shows its bank on the account line instead; a cash one has neither).
+     */
+    private static function walletOf(CashReceipt|CashPayment $voucher): ?string
+    {
+        return $voucher->payment_method === PaymentMethod::MobileBanking ? self::accountOf($voucher) : null;
     }
 
     /**

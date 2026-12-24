@@ -127,6 +127,9 @@ beforeEach(function () {
     $disk->put("passport-scans/{$this->passport->id}/scan.jpg", 'jpg');
     $disk->put('passport-scans/99/old.pdf', 'pdf');
     $disk->put('other/keep.txt', 'not a scan');
+    // Bill copies of expenses and owner loan bills (user, 2026-12-24).
+    $disk->put('expense-bills/a.pdf', 'pdf');
+    $disk->put('owner-loan-bills/b.jpg', 'jpg');
 });
 
 it('removes the business data and scans and keeps users, countries, settings and lookups', function () {
@@ -138,6 +141,8 @@ it('removes the business data and scans and keeps users, countries, settings and
         ->expectsOutputToContain('Row counts AFTER')
         ->expectsOutputToContain('Truncated passport_entries.')
         ->expectsOutputToContain('Deleted 2 file(s) under passport-scans/.')
+        ->expectsOutputToContain('Deleted 1 file(s) under owner-loan-bills/.')
+        ->expectsOutputToContain('Deleted 1 file(s) under expense-bills/.')
         ->expectsOutputToContain('Verified:')
         ->assertSuccessful();
 
@@ -149,6 +154,8 @@ it('removes the business data and scans and keeps users, countries, settings and
     $disk = Storage::disk(PassportScanService::DISK);
     expect($disk->allFiles('passport-scans'))->toBe([])
         ->and($disk->directoryExists('passport-scans'))->toBeTrue()
+        ->and($disk->allFiles('expense-bills'))->toBe([])
+        ->and($disk->allFiles('owner-loan-bills'))->toBe([])
         ->and($disk->exists('other/keep.txt'))->toBeTrue();
 
     expect($this->optimized)->toBeTrue();

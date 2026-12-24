@@ -65,6 +65,50 @@ class CashBookController extends Controller
     }
 
     /**
+     * GET /accounts/cash-summary?from&to — Cash Management › Summary (user, 2026-12-24), for the
+     * whole accounts team: how many money receipts, payment receipts and deposit / withdrawal
+     * receipts there are in the period (approved with their amount, pending, returned;
+     * cancelled ones left out), and the money as of today.
+     */
+    public function cashSummary(LedgerRequest $request): JsonResponse
+    {
+        $from = $request->validated('from');
+        $to = $request->validated('to');
+
+        $count = function (string $table) use ($from, $to): array {
+            $rows = DB::table($table)
+                ->when($from, fn ($q) => $q->where('date', '>=', $from))
+                ->when($to, fn ($q) => $q->where('date', '<=', $to))
+                ->whereIn('status', [ApprovalStatus::Approved->value, ApprovalStatus::Pending->value, ApprovalStatus::Rejected->value])
+                ->selectRaw('status, COUNT(*) as count, COALESCE(SUM(amount), 0) as amount')
+                ->groupBy('status')
+                ->get()
+                ->keyBy('status');
+            $of = fn (ApprovalStatus $status) => [
+                'count' => (int) ($rows[$status->value]->count ?? 0),
+                'amount' => round((float) ($rows[$status->value]->amount ?? 0), 2),
+            ];
+
+            return [
+                'approved' => $of(ApprovalStatus::Approved),
+                'pending' => $of(ApprovalStatus::Pending),
+                'returned' => $of(ApprovalStatus::Rejected),
+            ];
+        };
+
+        return response()->json(['data' => [
+            'from' => $from,
+            'to' => $to,
+            'receipts' => $count('cash_receipts'),
+            'payments' => $count('cash_payments'),
+            // What the approved payments in the period were for (user, 2026-12-24).
+            'payments_breakdown' => $this->paidBreakdown($to, $from),
+            'transfers' => $count('cash_transfers'),
+            'money' => $this->money(CashSetting::current()),
+        ]]);
+    }
+
+    /**
      * GET /finance/monthly — money in and out per month for the last 12 months, with the money
      * left at each month's end (the dashboard chart). Read only.
      */
@@ -137,15 +181,17 @@ class CashBookController extends Controller
     }
 
     /**
-     * Approved payments up to the day by what they were for (they add up to total_paid).
+     * Approved payments up to the day (or from one day to another) by what they were for: they
+     * add up to the approved total paid.
      *
      * @return array{expenses: float, refunds: float, owner_loans: float, agent_payments: float, malaysia_agent_payments: float}
      */
-    private function paidBreakdown(string $date): array
+    private function paidBreakdown(?string $date, ?string $from = null): array
     {
         $sums = DB::table('cash_payments')
             ->where('status', ApprovalStatus::Approved->value)
-            ->where('date', '<=', $date)
+            ->when($from, fn ($q) => $q->where('date', '>=', $from))
+            ->when($date, fn ($q) => $q->where('date', '<=', $date))
             ->selectRaw('payment_type, SUM(amount) as amount')
             ->groupBy('payment_type')
             ->pluck('amount', 'payment_type');

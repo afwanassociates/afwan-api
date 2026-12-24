@@ -25,11 +25,13 @@ trait ValidatesMobileBanking
     }
 
     /**
+     * @param  bool  $alsoRequired  wallet fields needed even without the mobile banking method
+     *                              (a cash payment sent by mobile banking, user 2026-12-24)
      * @return array<string, array<int, mixed>>
      */
-    protected function mobileBankingRules(): array
+    protected function mobileBankingRules(bool $alsoRequired = false): array
     {
-        $required = 'required_if:payment_method,'.PaymentMethod::MobileBanking->value;
+        $required = $alsoRequired || $this->input('payment_method') === PaymentMethod::MobileBanking->value ? 'required' : 'nullable';
 
         return [
             'mobile_provider' => ['nullable', $required, Rule::in(MobileBankingProvider::values())],
@@ -44,9 +46,9 @@ trait ValidatesMobileBanking
     {
         return [
             'payment_method.required' => 'Choose how the money was '.$this->moneyVerb().'.',
-            'mobile_provider.required_if' => 'Choose the mobile banking service.',
+            'mobile_provider.required' => 'Choose the mobile banking service.',
             'mobile_provider.in' => 'Choose the mobile banking service.',
-            'mobile_number.required_if' => 'Enter the mobile banking number.',
+            'mobile_number.required' => 'Enter the mobile banking number.',
             'mobile_number.regex' => 'Enter an 11-digit mobile number, e.g. 01712345678.',
         ];
     }

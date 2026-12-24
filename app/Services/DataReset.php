@@ -34,7 +34,7 @@ class DataReset
     /**
      * The groups, with their tables in delete order (rows that point at others first).
      *
-     * @var array<string, array{label: string, description: string, tables: list<string>, scans?: bool}>
+     * @var array<string, array{label: string, description: string, tables: list<string>, scans?: bool, bills?: bool}>
      */
     public const GROUPS = [
         'passports' => [
@@ -51,18 +51,26 @@ class DataReset
         // Only the money: parties stay, so passports keep their reference. Also part of "accounts".
         'transactions' => [
             'label' => 'Accounts transactions',
-            'description' => 'Cash receipts (and which passports they paid for), payments and transfers, payment moves and clearances, owner loans and their bills, ledgers, approvals and the cash opening balance, and edit requests. Parties, owners and passports stay.',
+            'description' => 'Cash receipts (and which passports they paid for), payments and transfers, payment moves and clearances, owner loans and their bills, ledgers, approvals and the cash opening balance, edit requests, and the bill copies of owner loan bills and expenses. Parties, owners and passports stay.',
             'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'clearances', 'cash_receipt_passports', 'cash_receipt_lines', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers'],
+            'bills' => true,
         ],
         'accounts' => [
             'label' => 'Accounts',
-            'description' => 'Parties (the passports\' references, agencies and persons) and owners, cash receipts, payments and transfers, owner loans and their bill copies, ledgers, approvals, the cash opening balance the recruitment agents, the Malaysia agents (with their payments) and our bank accounts.',
+            'description' => 'Parties (the passports\' references, agencies and persons) and owners, cash receipts, payments and transfers, owner loans, the bill copies of owner loan bills and expenses, ledgers, approvals, the cash opening balance the recruitment agents, the Malaysia agents (with their payments) and our bank accounts.',
             'tables' => ['cash_payment_passports', 'payment_move_lines', 'payment_moves', 'clearance_passports', 'clearances', 'entry_edit_requests', 'party_transactions', 'owner_loan_bills', 'cash_receipts', 'cash_payments', 'cash_transfers', 'party_company_rates', 'step_rates', 'parties', 'recruitment_agents', 'malaysia_agents', 'company_bank_accounts'],
+            'bills' => true,
         ],
     ];
 
     /** Passport scan copies on the private disk (same folder as the server reset command). */
     public const SCAN_FOLDER = ResetBusinessData::SCAN_FOLDER;
+
+    /**
+     * Bill copies on the private disk (user, 2026-12-24): owner loan bills' and expense
+     * payments' copies. They go with the accounts tables: backed up, deleted, restored.
+     */
+    public const BILL_FOLDERS = [OwnerLoans::FOLDER, ExpenseBillCopies::FOLDER];
 
     /** The exact words the super admin types to confirm. */
     public const CONFIRMATION = 'DELETE ALL DATA';
@@ -94,7 +102,7 @@ class DataReset
                 'description' => $group['description'],
                 'tables' => $tables,
                 'rows' => array_sum(array_column($tables, 'rows')),
-                'files' => ($group['scans'] ?? false) ? count($this->disk()->allFiles(self::SCAN_FOLDER)) : null,
+                'files' => $this->groupFiles($group),
             ];
         }
 
@@ -129,8 +137,9 @@ class DataReset
         $tables = array_values(array_unique(array_merge(...array_map(fn (string $key) => self::GROUPS[$key]['tables'], $groups))));
         $withScans = in_array('passports', $groups, true);
         $withCash = in_array('accounts', $groups, true) || in_array('transactions', $groups, true);
+        $withBills = collect($groups)->contains(fn (string $key) => self::GROUPS[$key]['bills'] ?? false);
 
-        $backup = $this->backup($tables, $withScans, $withCash, $groups, $user);
+        $backup = $this->backup($tables, $withScans, $withCash, $groups, $user, $withBills);
 
         $deleted = DB::transaction(function () use ($tables, $withCash) {
             $counts = [];
@@ -153,7 +162,7 @@ class DataReset
         });
 
         // Files cannot be part of the transaction: remove them only once the rows are gone.
-        $files = $withScans ? $this->clearScans() : 0;
+        $files = ($withScans ? $this->clearScans() : 0) + ($withBills ? $this->clearBills() : 0);
 
         Log::warning('Data reset by super admin', [
             'user_id' => $user->id,
@@ -395,6 +404,20 @@ class DataReset
             $files++;
         }
 
+        // Bill copies (backups from 2026-12-24): bills/<folder>/<file>, only into a bill folder.
+        $prefix = 'phar://'.$archivePath.'/bills/';
+        foreach (new \RecursiveIteratorIterator($archive) as $file) {
+            if (! str_starts_with($file->getPathname(), $prefix)) {
+                continue;
+            }
+            $relative = Str::after($file->getPathname(), $prefix);
+            if (! in_array(Str::before($relative, '/'), self::BILL_FOLDERS, true) || str_contains($relative, '..')) {
+                continue;
+            }
+            $this->disk()->put($relative, (string) file_get_contents($file->getPathname()));
+            $files++;
+        }
+
         return ['restored' => $restored, 'files' => $files];
     }
 
@@ -404,7 +427,7 @@ class DataReset
      * @param  list<string>  $tables
      * @param  list<string>  $groups
      */
-    private function backup(array $tables, bool $withScans, bool $withCash, array $groups, User $user): string
+    private function backup(array $tables, bool $withScans, bool $withCash, array $groups, User $user, bool $withBills = false): string
     {
         $now = Carbon::now();
         $name = 'data-backup-'.$now->format('Y-m-d-His').'.tar.gz';
@@ -432,6 +455,14 @@ class DataReset
             if ($withScans) {
                 foreach ($this->disk()->allFiles(self::SCAN_FOLDER) as $path) {
                     $target = $staging.'/scans/'.Str::after($path, self::SCAN_FOLDER.'/');
+                    @mkdir(dirname($target), 0700, true);
+                    copy($this->disk()->path($path), $target);
+                    $files++;
+                }
+            }
+            if ($withBills) {
+                foreach ($this->billFiles() as $path) {
+                    $target = $staging.'/bills/'.$path;
                     @mkdir(dirname($target), 0700, true);
                     copy($this->disk()->path($path), $target);
                     $files++;
@@ -527,6 +558,48 @@ class DataReset
             $this->disk()->deleteDirectory($directory);
         }
         $this->disk()->makeDirectory(self::SCAN_FOLDER);
+
+        return count($files);
+    }
+
+    /**
+     * A group's files for the page: passport scans and/or bill copies; null when it has none.
+     *
+     * @param  array{scans?: bool, bills?: bool}  $group
+     */
+    private function groupFiles(array $group): ?int
+    {
+        $scans = $group['scans'] ?? false;
+        $bills = $group['bills'] ?? false;
+        if (! $scans && ! $bills) {
+            return null;
+        }
+
+        return ($scans ? count($this->disk()->allFiles(self::SCAN_FOLDER)) : 0) + ($bills ? count($this->billFiles()) : 0);
+    }
+
+    /**
+     * Every bill copy on the disk.
+     *
+     * @return list<string>
+     */
+    private function billFiles(): array
+    {
+        return array_values(array_merge(...array_map(fn (string $folder) => $this->disk()->allFiles($folder), self::BILL_FOLDERS)));
+    }
+
+    /**
+     * Delete every bill copy (the folders stay); returns how many.
+     */
+    private function clearBills(): int
+    {
+        $files = $this->billFiles();
+        $this->disk()->delete($files);
+        foreach (self::BILL_FOLDERS as $folder) {
+            foreach ($this->disk()->directories($folder) as $directory) {
+                $this->disk()->deleteDirectory($directory);
+            }
+        }
 
         return count($files);
     }

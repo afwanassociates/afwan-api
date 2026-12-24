@@ -46,7 +46,7 @@ class RestoreDataBackup extends Command
         foreach ($result['restored'] as $table => $rows) {
             $this->line("Restored {$rows} row(s) into {$table}.");
         }
-        $this->line("Restored {$result['files']} scan file(s).");
+        $this->line("Restored {$result['files']} file(s) (passport scans and bill copies).");
         $this->info('Done.');
 
         return self::SUCCESS;

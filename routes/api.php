@@ -435,6 +435,8 @@ Route::middleware('auth:sanctum')->group(function () {
             ->where(['type' => 'payment-moves|clearances', 'id' => '[0-9]+'])->name('approvals.cancel');
         // The copy of a bill an owner paid with a company loan (approvers need to see it too).
         Route::get('/owner-loan-bills/{bill}/copy', [OwnerLoanController::class, 'billCopy'])->name('owner-loan-bills.copy');
+        // An expense's bill copy (approvers need to see it too).
+        Route::get('/cash-payments/{cash_payment}/bill-copy', [CashPaymentController::class, 'billCopy'])->name('cash-payments.bill-copy');
     });
 
     // Parties and cash: the accounts team only (accounts and the accounts head).
@@ -483,11 +485,16 @@ Route::middleware('auth:sanctum')->group(function () {
             // Business types, countries and the default country for the cash receive form.
             Route::get('/receipt-options', ReceiptOptionsController::class)->name('receipt-options');
             Route::apiResource('cash-payments', CashPaymentController::class);
+            // An expense's optional bill copy (user, 2026-12-24), while the payment may be edited.
+            Route::post('/cash-payments/{cash_payment}/bill-copy', [CashPaymentController::class, 'storeBillCopy'])->name('cash-payments.bill-copy.store');
+            Route::delete('/cash-payments/{cash_payment}/bill-copy', [CashPaymentController::class, 'destroyBillCopy'])->name('cash-payments.bill-copy.destroy');
             // Bank payments and receipts (user, 2026-12-14): our accounts to pick, and the other
             // side's bank from last time.
             Route::get('/bank-accounts/lookup', [CompanyBankAccountController::class, 'lookup'])->name('bank-accounts.lookup');
             Route::get('/last-bank', LastBankDetailsController::class)->name('last-bank');
             Route::apiResource('cash-transfers', CashTransferController::class);
+            // Cash Management › Summary (user, 2026-12-24): counts per kind, and the money today.
+            Route::get('/cash-summary', [CashBookController::class, 'cashSummary'])->name('cash-summary');
             Route::get('/cash-book', [CashBookController::class, 'index'])->name('cash-book');
             // What the company spent: expense payments and approved owner loan bills (export=csv).
             Route::get('/expenses', ExpenseController::class)->name('expenses');
