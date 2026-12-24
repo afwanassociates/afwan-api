@@ -115,8 +115,9 @@ class StoreCashPaymentRequest extends FormRequest
             ...$this->companyBankAccountRules($this->payment()?->company_bank_account_id),
             ...$this->mobileBankingRules($handover === CashHandover::MobileSend),
             'mobile_trx_id' => ['nullable', 'string', 'max:50'],
-            // Cash handed over: who took the cash (user, 2026-12-15).
-            'received_by_name' => [$handover === CashHandover::Handed ? 'required' : 'nullable', 'string', 'max:150'],
+            // Cash in hand: who took the cash (user, 2026-12-15): who received it, or who deposited
+            // it into their bank or sent it by mobile banking (user, 2026-12-24).
+            'received_by_name' => [$handover !== null ? 'required' : 'nullable', 'string', 'max:150'],
             'received_by_mobile' => ['nullable', 'string', 'regex:/^01[3-9]\d{8}$/'],
             'received_by_nid_passport' => ['nullable', 'string', 'max:50'],
             'note' => ['nullable', 'string', 'max:500'],
@@ -206,7 +207,11 @@ class StoreCashPaymentRequest extends FormRequest
             'bank_account_name.required' => 'Enter the bank account name.',
             'bank_account_number.required' => 'Enter the bank account number.',
             'bank_account_number.regex' => 'Use only digits, letters and dashes.',
-            'received_by_name.required' => 'Enter the name of who received the cash.',
+            'received_by_name.required' => match (CashHandover::tryFrom((string) $this->input('cash_handover'))) {
+                CashHandover::BankDeposit => 'Enter the name of who deposited the cash.',
+                CashHandover::MobileSend => 'Enter the name of who sent the money.',
+                default => 'Enter the name of who received the cash.',
+            },
             'received_by_mobile.regex' => 'Enter an 11-digit mobile number (01XXXXXXXXX).',
             ...$this->companyBankAccountMessages('was paid from'),
             ...$this->mobileBankingMessages(),

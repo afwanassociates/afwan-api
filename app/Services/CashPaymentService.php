@@ -108,7 +108,6 @@ class CashPaymentService
         $handover = $isCash ? CashHandover::tryFrom((string) ($data['cash_handover'] ?? '')) ?? CashHandover::Handed : null;
         $isDeposit = $handover === CashHandover::BankDeposit;
         $isSend = $handover === CashHandover::MobileSend;
-        $isHanded = $handover === CashHandover::Handed;
         $isOther = $data['payee_type'] === PayeeType::Other->value;
         $isAgent = $data['payee_type'] === PayeeType::Agent->value;
         // An agent payment keeps the agent's name as it was (cash book, approvals).
@@ -145,9 +144,9 @@ class CashPaymentService
             'mobile_provider' => $isMobile || $isSend ? $data['mobile_provider'] : null,
             'mobile_number' => $isMobile || $isSend ? $data['mobile_number'] : null,
             'mobile_trx_id' => $isSend ? ($data['mobile_trx_id'] ?? null) : null,
-            'received_by_name' => $isHanded ? ($data['received_by_name'] ?? null) : null,
-            'received_by_mobile' => $isHanded ? ($data['received_by_mobile'] ?? null) : null,
-            'received_by_nid_passport' => $isHanded ? ($data['received_by_nid_passport'] ?? null) : null,
+            'received_by_name' => $isCash ? ($data['received_by_name'] ?? null) : null,
+            'received_by_mobile' => $isCash ? ($data['received_by_mobile'] ?? null) : null,
+            'received_by_nid_passport' => $isCash ? ($data['received_by_nid_passport'] ?? null) : null,
             'note' => $data['note'] ?? null,
         ];
     }

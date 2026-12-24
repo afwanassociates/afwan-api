@@ -599,7 +599,7 @@ class CashBook
             $who = $p->party ? $p->party->name.' ('.$p->party->code.')' : $p->payee_name;
             $detail = implode(' · ', array_filter([$p->summary(), self::walletOf($p), $p->note]));
             $lines[] = self::withAccount([...$this->line($p, 'payment', $p->payment_no, 'Paid to '.$who, $detail, 0, self::cents($p->amount), $p->party_id),
-                'via' => $p->payment_method->label()], $p);
+                'via' => self::handoverRoute($p) ?? $p->payment_method->label()], $p);
         }
 
         foreach ($range(CashTransfer::query()->approved())->get() as $t) {
@@ -626,8 +626,22 @@ class CashBook
     private static function withAccount(array $line, CashReceipt|CashPayment|CashTransfer $voucher): array
     {
         $text = $voucher instanceof CashTransfer ? null : self::accountLine($voucher);
+        $route = $voucher instanceof CashPayment ? self::handoverRoute($voucher) : null;
 
-        return $text !== null ? [...$line, 'account' => $text] : $line;
+        return [...$line, ...($text !== null ? ['account' => $text] : []), ...($route !== null ? ['handover' => $route] : [])];
+    }
+
+    /**
+     * Where the cash of a cash payment went when it was not handed over (user, 2026-12-24):
+     * "Cash → Bank" or "Cash → Mobile banking". Only our cash went down.
+     */
+    private static function handoverRoute(CashPayment $payment): ?string
+    {
+        return match ($payment->payment_method === PaymentMethod::Cash ? $payment->cash_handover : null) {
+            CashHandover::BankDeposit => 'Cash → Bank',
+            CashHandover::MobileSend => 'Cash → Mobile banking',
+            default => null,
+        };
     }
 
     /**

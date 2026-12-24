@@ -73,37 +73,40 @@ describe('cash payments', function () {
         $base = paymentPayload();
         unset($base['received_by_name'], $base['received_by_mobile'], $base['received_by_nid_passport']);
 
-        // Deposited to their bank: their bank details are needed, no receiver.
+        // Deposited to their bank: their bank details are needed, and who deposited it.
         $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'bank_deposit'])
             ->assertJsonValidationErrors([
                 'bank_name' => 'Enter the bank name.',
                 'bank_account_number' => 'Enter the bank account number.',
+                'received_by_name' => 'Enter the name of who deposited the cash.',
             ])
-            ->assertJsonMissingValidationErrors(['received_by_name', 'company_bank_account_id', 'deposit_slip_no']);
+            ->assertJsonMissingValidationErrors(['company_bank_account_id', 'deposit_slip_no']);
         $deposit = $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'bank_deposit', 'amount' => 3000,
             'bank_name' => 'City Bank', 'bank_branch' => 'Feni', 'bank_account_name' => 'Rahman', 'bank_account_number' => '7 7 7', 'deposit_slip_no' => ' 5521 ',
-            'mobile_provider' => 'bkash', 'mobile_number' => '01712345678', 'received_by_name' => 'Karim'])
+            'mobile_provider' => 'bkash', 'mobile_number' => '01712345678', 'received_by_name' => 'Karim', 'received_by_mobile' => '01812345678'])
             ->assertCreated()
             ->assertJsonPath('data.payment_method', 'cash')
             ->assertJsonPath('data.cash_handover', 'bank_deposit')
             ->assertJsonPath('data.cash_handover_label', 'Deposited to their bank')
             ->assertJsonPath('data.bank_account_number', '777')
             ->assertJsonPath('data.deposit_slip_no', '5521')
+            ->assertJsonPath('data.received_by_name', 'Karim')
+            ->assertJsonPath('data.received_by_mobile', '01812345678')
             // What does not belong to a deposit is not kept.
-            ->assertJsonPath('data.mobile_number', null)
-            ->assertJsonPath('data.received_by_name', null);
+            ->assertJsonPath('data.mobile_number', null);
         expect(CashPayment::query()->find($deposit->json('data.id'))->company_bank_account_id)->toBeNull();
 
-        // Sent by mobile banking: the service and their number are needed.
+        // Sent by mobile banking: the service and their number are needed, and who sent it.
         $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'mobile_send'])
-            ->assertJsonValidationErrors(['mobile_provider' => 'Choose the mobile banking service.', 'mobile_number' => 'Enter the mobile banking number.'])
-            ->assertJsonMissingValidationErrors(['received_by_name', 'mobile_trx_id']);
-        $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'mobile_send', 'amount' => 2000,
+            ->assertJsonValidationErrors(['mobile_provider' => 'Choose the mobile banking service.', 'mobile_number' => 'Enter the mobile banking number.', 'received_by_name' => 'Enter the name of who sent the money.'])
+            ->assertJsonMissingValidationErrors(['mobile_trx_id']);
+        $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'mobile_send', 'amount' => 2000, 'received_by_name' => 'Rahim',
             'mobile_provider' => 'bkash', 'mobile_number' => '01712-345678', 'mobile_trx_id' => '9KD7X2', 'bank_name' => 'City Bank'])
             ->assertCreated()
             ->assertJsonPath('data.cash_handover', 'mobile_send')
             ->assertJsonPath('data.mobile_number', '01712345678')
             ->assertJsonPath('data.mobile_trx_id', '9KD7X2')
+            ->assertJsonPath('data.received_by_name', 'Rahim')
             ->assertJsonPath('data.bank_name', null);
         $this->postJson('/api/accounts/cash-payments', [...$base, 'cash_handover' => 'thrown'])
             ->assertJsonValidationErrors(['cash_handover' => 'Choose how the cash was given.']);
@@ -127,6 +130,10 @@ describe('cash payments', function () {
             'Deposited to: City Bank, Feni · 777 · Slip 5521',
             'Sent by bKash: 01712345678 · TrxID 9KD7X2',
         ]);
+        // Tagged Cash → Bank / Cash → Mobile banking; the All book's Via says the same.
+        expect($lines->pluck('handover')->filter()->values()->all())->toBe(['Cash → Bank', 'Cash → Mobile banking']);
+        $all = collect($this->getJson('/api/accounts/cash-book?book=all&from=2026-10-10&to=2026-10-10')->json('days.0.lines'));
+        expect($all->pluck('via')->all())->toContain('Cash → Bank', 'Cash → Mobile banking', 'Cash in hand');
     });
 
     it('pays another payee as an expense, numbered per year, with no ledger line', function () {
