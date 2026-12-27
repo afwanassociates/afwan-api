@@ -23,6 +23,17 @@ class PassportAgentAssignment extends Model
     /**
      * @return array<string, string>
      */
+    protected static function booted(): void
+    {
+        // Undone, moved, returned for correction or put in a final group: its not-final group
+        // goes once nothing of it is with the agent (user, 2026-12-27).
+        static::updated(function (self $assignment) {
+            if ($assignment->wasChanged(['status', 'replaced_by_id', 'agent_group_id'])) {
+                AgentGroup::pruneIfEmpty($assignment->getOriginal('agent_group_id'), $assignment->agent_group_id);
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [
@@ -53,6 +64,21 @@ class PassportAgentAssignment extends Model
     protected function current(Builder $query): void
     {
         $query->where('status', AgentAssignmentStatus::Approved->value)->whereNull('replaced_by_id');
+    }
+
+    /**
+     * Passports still with the agent of a group (user, 2026-12-26): sent (waiting for approval
+     * or approved), not moved to another agent, the passport not returned to its owner. Undone
+     * and returned-for-correction ones are left out.
+     *
+     * @param  Builder<PassportAgentAssignment>  $query
+     */
+    #[Scope]
+    protected function withAgent(Builder $query): void
+    {
+        $query->whereIn('status', [AgentAssignmentStatus::Pending->value, AgentAssignmentStatus::Approved->value])
+            ->whereNull('replaced_by_id')
+            ->whereHas('passportEntry', fn (Builder $q) => $q->whereNull('current_return_id'));
     }
 
     /**
@@ -148,5 +174,15 @@ class PassportAgentAssignment extends Model
     public function decider(): BelongsTo
     {
         return $this->belongsTo(User::class, 'decided_by');
+    }
+
+    /**
+     * The medical group it was sent in, or its final group once the slip is saved.
+     *
+     * @return BelongsTo<AgentGroup, $this>
+     */
+    public function group(): BelongsTo
+    {
+        return $this->belongsTo(AgentGroup::class, 'agent_group_id');
     }
 }

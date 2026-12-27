@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Exceptions\WorkflowException;
+use App\Models\AgentGroup;
+use App\Models\PassportAgentAssignment;
 use App\Models\PassportEntry;
 use App\Models\PassportReturn;
 use App\Models\User;
@@ -94,6 +96,11 @@ class PassportReturnService
         PassportEntry::withTrashed()->whereKey($passport->id)->toBase()->update(['current_return_id' => $returnId]);
         $passport->setAttribute('current_return_id', $returnId)->syncOriginalAttribute('current_return_id');
         $passport->unsetRelation('currentReturn');
+        // Returned to its owner: its not-final group goes if nothing of it is left with the agent.
+        if ($returnId !== null) {
+            AgentGroup::pruneIfEmpty(...PassportAgentAssignment::query()->where('passport_entry_id', $passport->id)
+                ->whereNotNull('agent_group_id')->pluck('agent_group_id')->all());
+        }
         // A returned passport owes its return charge; undoing the return puts its price back.
         PassportLedger::sync($passport);
     }

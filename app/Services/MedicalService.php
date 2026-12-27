@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\MedicalResult;
 use App\Exceptions\WorkflowException;
+use App\Models\AgentGroup;
 use App\Models\MedicalCenter;
 use App\Models\MedicalRecord;
 use App\Models\PassportActivity;
@@ -175,13 +176,17 @@ class MedicalService
      * locked once a result is recorded (the passport managers excepted, for a
      * re-test), never cleared once a result exists.
      *
+     * The first slip date puts the passport in a final medical group (user, 2026-12-27):
+     * $finalGroup when the slips of many are saved together, else a new one of its own.
+     * Clearing the slip takes it out of its final group (the group stays).
+     *
      * @param  array{medical_slip_date: string|null, medical_center_id?: int|null, medical_date?: string|null}  $data
      *
      * @throws ValidationException when clearing the date after a result
      */
-    public function updateSlip(PassportEntry $passport, array $data, ?User $actor = null): PassportEntry
+    public function updateSlip(PassportEntry $passport, array $data, ?User $actor = null, ?AgentGroup $finalGroup = null): PassportEntry
     {
-        return DB::transaction(function () use ($passport, $data, $actor) {
+        return DB::transaction(function () use ($passport, $data, $actor, $finalGroup) {
             $locked = $this->lock($passport);
 
             if ($data['medical_slip_date'] === null
@@ -225,9 +230,35 @@ class MedicalService
             }
 
             $this->logSlip($locked, $data, $actor);
+            $this->moveToFinalGroup($locked, $data['medical_slip_date'], $actor, $finalGroup);
 
             return $this->workflow->recompute($passport);
         });
+    }
+
+    /**
+     * First slip: the current agent's row moves into the final group (its not-final group goes
+     * when empty). Slip cleared: out of the final group. $locked holds the values before.
+     */
+    protected function moveToFinalGroup(PassportEntry $locked, ?string $slipDate, ?User $actor, ?AgentGroup $finalGroup): void
+    {
+        $current = PassportAgentAssignment::query()->where('passport_entry_id', $locked->id)->current()->first();
+        if ($current === null) {
+            return;
+        }
+
+        if ($slipDate === null) {
+            if ($current->agent_group_id !== null && AgentGroup::query()->whereKey($current->agent_group_id)->where('is_final', true)->exists()) {
+                $current->forceFill(['agent_group_id' => null])->save();
+            }
+
+            return;
+        }
+
+        if ($locked->medical_slip_date === null) {
+            $group = $finalGroup ?? AgentGroup::start($current->recruitment_agent_id, $slipDate, $actor?->id, final: true);
+            $current->forceFill(['agent_group_id' => $group->id])->save();
+        }
     }
 
     /**

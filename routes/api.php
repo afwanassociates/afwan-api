@@ -38,6 +38,7 @@ use App\Http\Controllers\Agents\RecruitmentAgentController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\BankAccounts\CompanyBankAccountController;
+use App\Http\Controllers\DataEntry\BulkMedicalSlipController;
 use App\Http\Controllers\DataEntry\CompanyController;
 use App\Http\Controllers\DataEntry\CountryLookupController;
 use App\Http\Controllers\DataEntry\DefaultsController;
@@ -179,6 +180,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/passports/{passport}/scan', [PassportScanController::class, 'show'])->name('passports.scan.show');
         Route::post('/passports/{passport}/scan', [PassportScanController::class, 'store'])->name('passports.scan.store');
         Route::patch('/passports/{passport}/medical-slip', MedicalSlipController::class)->name('passports.medical-slip');
+        // The ticked passports' slip date: one final medical group (user, 2026-12-27).
+        Route::post('/medical-slips/bulk', BulkMedicalSlipController::class)->name('medical-slips.bulk');
         Route::patch('/passports/{passport}/medical-date', MedicalDateController::class)->name('passports.medical-date');
         Route::patch('/passports/{passport}/entry-mode', EntryModeController::class)->name('passports.entry-mode');
         Route::post('/passports/{passport}/medical-result', [MedicalRecordController::class, 'result'])->name('passports.medical-result');
@@ -200,6 +203,10 @@ Route::middleware('auth:sanctum')->group(function () {
         // A group of passports sent together: its medical list (print view).
         Route::get('/agent-groups', [AgentGroupController::class, 'index'])->name('agent-groups.index');
         Route::get('/agent-groups/{agentGroup}', [AgentGroupController::class, 'show'])->name('agent-groups.show');
+        // The group page: every passport sent, where it is now (user, 2026-12-26).
+        Route::get('/agent-groups/{agentGroup}/passports', [AgentGroupController::class, 'passports'])->name('agent-groups.passports');
+        // A not-final group with no passport left with the agent (user, 2026-12-27).
+        Route::delete('/agent-groups/{agentGroup}', [AgentGroupController::class, 'destroy'])->name('agent-groups.destroy');
         // Ask to undo the approved agent of the ticked passports (the operations head approves:
         // back to Waiting for Agent).
         Route::post('/agent-undo-requests/bulk', [AgentUndoController::class, 'bulk'])->name('agent-undo-requests.bulk');

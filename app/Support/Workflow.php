@@ -602,11 +602,12 @@ class Workflow
      * stage: "<step label>: <status label>" (e.g. "Visa: Submitted"), and
      * "Flight confirmed (DD-MM-YYYY)" at the end. Only "Medical: Expired" (a fit medical
      * that ran out while waiting for calling) is worked out today, never
-     * stored. Load currentMedical first to avoid a query.
+     * stored. Load currentMedical first to avoid a query. $ignoreReturn: the step the passport
+     * is at even when it is returned to its owner (the medical group page, user 2026-12-26).
      *
      * @return array{stage: string, stage_label: string, status: string, status_label: string, text: string, tone: string, date: string|null}
      */
-    public function latestStatus(PassportEntry $passport): array
+    public function latestStatus(PassportEntry $passport, bool $ignoreReturn = false): array
     {
         $stage = (string) ($passport->current_stage ?? self::PASSPORT);
         $status = (string) $passport->stage_status;
@@ -615,7 +616,7 @@ class Workflow
         $waitingForFirst = ($stage === $first && $status === 'waiting') || ($stage === 'medical' && $status === 'fit');
         $mode = $passport->entry_mode;
 
-        if ($passport->isReturned() && $passport->currentReturn !== null) {
+        if (! $ignoreReturn && $passport->isReturned() && $passport->currentReturn !== null) {
             // e.g. "Returned on 28-10-2026 to Rahim (01711…)"; the stage stays where it was.
             $return = $passport->currentReturn;
 
