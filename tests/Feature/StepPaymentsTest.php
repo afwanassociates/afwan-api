@@ -110,6 +110,37 @@ describe('step payments', function () {
         expect($response->json('totals.due'))->toEqual(200000);
     });
 
+    it('lists the passports behind a step count, each with its reference and company', function () {
+        Sanctum::actingAs($this->head);
+        $other = Company::factory()->create(['country_code' => 'MY']);
+        PassportEntry::factory()->create(['reference_id' => $this->party->id, 'company_id' => $other->id]);
+        $list = fn (string $step) => $this->getJson('/api/payment-report/steps/passports?'.http_build_query([
+            'reference_id' => $this->party->id, 'company_id' => $this->company->id, 'step' => $step,
+        ]))->assertOk()->json('data');
+
+        // As counted on the report: Fit 4, Calling 2, Visa 1, Flight 1; entry number order.
+        expect(array_column($list('medical'), 'id'))->toBe([$this->fit->id, $this->calling->id, $this->flown->id, $this->fitOnly->id])
+            ->and(array_column($list('calling'), 'id'))->toBe([$this->calling->id, $this->flown->id])
+            ->and(array_column($list('visa'), 'id'))->toBe([$this->flown->id])
+            ->and(array_column($list('flight'), 'id'))->toBe([$this->flown->id]);
+        expect($list('flight')[0])->toMatchArray([
+            'entry_no' => $this->flown->entry_no,
+            'passport_name' => $this->flown->passport_name,
+            'passport_number' => $this->flown->passport_number,
+            'reference' => ['id' => $this->party->id, 'code' => $this->party->code, 'name' => 'Bangla Tour and Travels'],
+            'company' => ['id' => $this->company->id, 'name' => 'LNN Trade Wind'],
+        ]);
+
+        // A step that is not on the report, and a user without the report.
+        $this->getJson('/api/payment-report/steps/passports?'.http_build_query([
+            'reference_id' => $this->party->id, 'company_id' => $this->company->id, 'step' => 'bmet',
+        ]))->assertUnprocessable();
+        Sanctum::actingAs(User::factory()->create(['role' => 'data_entry']));
+        $this->getJson('/api/payment-report/steps/passports?'.http_build_query([
+            'reference_id' => $this->party->id, 'company_id' => $this->company->id, 'step' => 'medical',
+        ]))->assertForbidden();
+    });
+
     it('lets what is over on one passport pay the others', function () {
         // Both fit passports pay their Fit, then Fit is lowered to 80,000: 40,000 over.
         ($this->receipt)([$this->fit->id, $this->fitOnly->id], 200000)->assertCreated();

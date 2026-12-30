@@ -19,6 +19,7 @@ use App\Http\Controllers\Accounts\PaymentReportController;
 use App\Http\Controllers\Accounts\ReceiptOptionsController;
 use App\Http\Controllers\Accounts\SettlementController;
 use App\Http\Controllers\Accounts\StepDuesController;
+use App\Http\Controllers\Accounts\StepPassportsController;
 use App\Http\Controllers\Admin\CompanyController as AdminCompanyController;
 use App\Http\Controllers\Admin\CountryController;
 use App\Http\Controllers\Admin\MedicalCenterController;
@@ -382,6 +383,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // 2026-12-10, the agent sheet).
     Route::get('/payment-report/steps', StepDuesController::class)
         ->middleware('permission:report.payment')->name('payment-report.steps');
+    // The passports behind one of its counts (user, 2026-12-30).
+    Route::get('/payment-report/steps/passports', StepPassportsController::class)
+        ->middleware('permission:report.payment')->name('payment-report.steps.passports');
     Route::get('/payment-report/step-rates', [PassportRatesController::class, 'stepRates'])
         ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.step-rates');
     // Passport prices (company rates, reference rates): Settings → Permissions
