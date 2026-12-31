@@ -27,6 +27,22 @@ class StepCharges
     /** The step that makes the whole price due. */
     public const LAST = 'flight';
 
+    /**
+     * The medical slip charge (user, 2026-12-31): one amount for every reference, owed for each
+     * passport once its first slip is issued, on top of its price. Locked on the passport then
+     * (passport_entries.slip_charge), so a new amount counts for new slips only; still owed when
+     * the passport is unfit or returned, removed only when its slip is cleared.
+     */
+    public const SLIP = 'slip';
+
+    /** app_settings key of the slip charge (the accounts head sets it on Party Rates). */
+    public const SLIP_SETTING = 'medical_slip_charge';
+
+    public const SLIP_DEFAULT = 3700.0;
+
+    /** Every charge on the ledger, in the order it falls due (money fills it in this order). */
+    public const CHARGES = [self::SLIP, 'medical', 'calling', 'visa', self::LAST];
+
     /** step_rates column of each step. */
     public const COLUMNS = ['medical' => 'fit_amount', 'calling' => 'calling_amount', 'visa' => 'visa_amount'];
 
@@ -152,6 +168,18 @@ class StepCharges
         return ['returned' => $returned];
     }
 
+    /** The slip charge for a new slip now. */
+    public static function slipRate(): float
+    {
+        return (float) app(Settings::class)->get(self::SLIP_SETTING, (string) self::SLIP_DEFAULT);
+    }
+
+    /** The slip charge a passport owes (0 without a slip). Needs slip_charge. */
+    public static function slipOf(PassportEntry $passport): float
+    {
+        return round((float) ($passport->slip_charge ?? 0), 2);
+    }
+
     /** Forget the loaded amounts (after a change). */
     public function forget(): void
     {
@@ -197,6 +225,14 @@ class StepCharges
      */
     public function dueCost(PassportEntry $passport): ?float
     {
+        $steps = $this->stepsCost($passport);
+
+        return $steps === null ? null : round($steps + self::slipOf($passport), 2);
+    }
+
+    /** What a passport's steps cost now, without its slip charge (null: no price). */
+    private function stepsCost(PassportEntry $passport): ?float
+    {
         if ($passport->current_return_id !== null) {
             return (float) ($passport->return_charge ?? 0);
         }
@@ -209,17 +245,19 @@ class StepCharges
     }
 
     /**
-     * What a passport owes now, by step (its sum is dueCost; null: no price): each done step's
-     * amount, Flight the rest of the price. Without step amounts the whole price is owed at Fit.
+     * What a passport owes now, by step (its sum is dueCost; null: no price): its slip charge,
+     * each done step's amount, Flight the rest of the price. Without step amounts the whole price
+     * is owed at Fit.
      *
      * @return array<string, float>|null step => amount (only steps owing something)
      */
     public function breakdown(PassportEntry $passport): ?array
     {
-        $total = $this->dueCost($passport);
+        $total = $this->stepsCost($passport);
         if ($total === null) {
             return null;
         }
+        $slip = self::slipOf($passport);
         $left = round($total, 2);
         $reached = $this->reachedOf($passport);
         $amounts = $this->amounts($passport->reference_id, $passport->company_id);
@@ -242,7 +280,7 @@ class StepCharges
             $steps[$key] = round(($steps[$key] ?? 0) + $left, 2);
         }
 
-        return $steps;
+        return $slip > 0 ? [self::SLIP => $slip, ...$steps] : $steps;
     }
 
     /**
@@ -262,7 +300,7 @@ class StepCharges
     private function returnCharge(PassportEntry $passport, ?string $step): float
     {
         if ($passport->clearance_id !== null) {
-            return max(0.0, PassportMoney::paidOf([$passport->id])[$passport->id] ?? 0.0);
+            return max(0.0, (PassportMoney::paidOf([$passport->id])[$passport->id] ?? 0.0) - self::slipOf($passport));
         }
         $amounts = $this->amounts($passport->reference_id, $passport->company_id);
         if ($amounts === null || $step === null) {

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * A reference's money over its passports (user, 2026-12-19: "I don't want split equally").
  *
  * Money received belongs to the reference, not to single passports. It pays what the
- * reference's passports owe now (App\Support\StepCharges), step by step: every Fit first, then
+ * reference's passports owe now (App\Support\StepCharges), step by step: every medical slip charge first, then Fit,
  * Calling, Visa and Flight, the oldest entry first. What is left is the reference's advance,
  * used as soon as another passport owes something. It is worked out each time from the receipts,
  * moves and refunds, so nothing stored changes: receipts, the cash book and the ledger stay.
@@ -62,7 +62,7 @@ class ReferenceMoney
             ->when($partyIds !== null, fn ($q) => $q->whereIn('reference_id', $partyIds))
             ->orderBy('entry_no')
             ->get(['id', 'entry_no', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status',
-                'current_return_id', 'return_charge', 'return_step', 'clearance_id', 'deleted_at']);
+                'current_return_id', 'return_charge', 'slip_charge', 'return_step', 'clearance_id', 'deleted_at']);
         $referenceOf = $passports->pluck('reference_id', 'id');
 
         // party id => cents; and per passport what receipts and refunds named, and net moves.
@@ -111,7 +111,32 @@ class ReferenceMoney
     }
 
     /**
-     * What each passport owes, reached step by step: per step (in order) the cents owed up to it.
+     * What each reference's passports cost now (party id => taka): the steps done, a returned
+     * passport's return charge, a cleared one's whole cost; the pot pays these before anything
+     * is left over (App\Support\PartyBalance, user 2026-12-31).
+     *
+     * @param  list<int>  $partyIds
+     * @return array<int, float>
+     */
+    public static function charged(array $partyIds): array
+    {
+        if ($partyIds === []) {
+            return [];
+        }
+        $passports = PassportEntry::withTrashed()
+            ->whereIn('reference_id', $partyIds)
+            ->orderBy('entry_no')
+            ->get(['id', 'entry_no', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status',
+                'current_return_id', 'return_charge', 'slip_charge', 'return_step', 'clearance_id', 'deleted_at']);
+
+        return $passports->groupBy('reference_id')
+            ->map(fn (Collection $mine) => array_sum(self::targets($mine)['due']) / 100)
+            ->all();
+    }
+
+    /**
+     * What each passport owes, reached step by step: per charge (in order: slip, Fit, Calling, Visa,
+     * Flight) the cents owed up to it.
      * A deleted passport owes nothing, nor does one without a price.
      *
      * @param  Collection<int, PassportEntry>  $passports
@@ -120,7 +145,7 @@ class ReferenceMoney
     private static function targets(Collection $passports): array
     {
         $charges = app(StepCharges::class);
-        $keys = [...array_keys(StepCharges::STEPS), StepCharges::LAST];
+        $keys = StepCharges::CHARGES;
         $levels = [];
         $due = [];
         $cleared = [];
@@ -178,7 +203,7 @@ class ReferenceMoney
         }
         // Step by step, the oldest entry first; who gave money in a move waits for the others.
         foreach ([true, false] as $keepMoves) {
-            for ($level = 0; $level <= count(StepCharges::STEPS); $level++) {
+            for ($level = 0; $level < count(StepCharges::CHARGES); $level++) {
                 foreach ($targets['levels'] as $id => $owed) {
                     $limit = $targets['due'][$id] + ($keepMoves ? min(0, $moves[$id] ?? 0) : 0);
                     $fill($id, min($owed[$level], $limit));

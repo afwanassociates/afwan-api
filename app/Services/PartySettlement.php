@@ -50,7 +50,7 @@ class PartySettlement
             ->with(['company' => fn ($q) => $q->withTrashed()->select('id', 'name', 'country_code')])
             ->orderBy('entry_no')
             ->get(['id', 'entry_no', 'passport_name', 'passport_number', 'company_id', 'reference_id', 'current_stage', 'stage_status',
-                'current_return_id', 'return_charge', 'return_step', 'clearance_id', 'price', 'deleted_at']);
+                'current_return_id', 'return_charge', 'slip_charge', 'return_step', 'clearance_id', 'price', 'deleted_at']);
         $all = $passports->pluck('id')->all();
         if ($all === []) {
             return collect();

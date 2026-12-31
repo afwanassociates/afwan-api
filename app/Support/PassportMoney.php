@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * Paid (net): the reference's money that pays for it, step by step (App\Support\ReferenceMoney,
  * user 2026-12-19): receipts (approved or waiting) and moves, less refunds.
  *
- * Cost: its price; a returned passport costs its return charge (0 when none). Balance = cost -
+ * Cost: its price; a returned passport costs its return charge (0 when none); either with its
+ * medical slip charge on top (user, 2026-12-31). Balance = cost -
  * paid (negative: paid more, e.g. a returned passport's money to refund or move).
  *
  * Owed now (step payments, App\Support\StepCharges): what its done steps cost. Due now = owed
@@ -23,11 +24,12 @@ class PassportMoney
     /** What the passport costs (null: no price set). */
     public static function cost(PassportEntry $passport): ?float
     {
+        $slip = StepCharges::slipOf($passport);
         if ($passport->current_return_id !== null) {
-            return (float) ($passport->return_charge ?? 0);
+            return round((float) ($passport->return_charge ?? 0) + $slip, 2);
         }
 
-        return $passport->price !== null ? (float) $passport->price : null;
+        return $passport->price !== null ? round((float) $passport->price + $slip, 2) : null;
     }
 
     /**
@@ -62,7 +64,7 @@ class PassportMoney
         $paid = self::paidOf($ids, $exceptReceiptId, $exceptPaymentId);
 
         return PassportEntry::withTrashed()->whereIn('id', $ids)
-            ->get(['id', 'price', 'current_return_id', 'return_charge'])
+            ->get(['id', 'price', 'current_return_id', 'return_charge', 'slip_charge'])
             ->mapWithKeys(function (PassportEntry $p) use ($paid) {
                 $cost = self::cost($p);
 
@@ -85,7 +87,7 @@ class PassportMoney
         $steps = app(StepCharges::class);
 
         return PassportEntry::withTrashed()->whereIn('id', $ids)
-            ->get(['id', 'price', 'reference_id', 'company_id', 'current_stage', 'stage_status', 'current_return_id', 'return_charge'])
+            ->get(['id', 'price', 'reference_id', 'company_id', 'current_stage', 'stage_status', 'current_return_id', 'return_charge', 'slip_charge'])
             ->mapWithKeys(function (PassportEntry $p) use ($paid, $steps) {
                 $owed = $steps->dueCost($p);
 

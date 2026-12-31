@@ -84,6 +84,8 @@ class PartyLedger
                     ? $group->map(fn (PartyTransaction $l) => $l->passportEntry?->entry_no)->filter()->sort()->values()->all()
                     : [],
                 'is_manual' => $line->isManual(),
+                // The passport step it charges ('slip': the MYGRAM slip charge, its own group).
+                'step_key' => $line->step_key,
                 'debit' => $line->type->isDebit() ? self::money($amount) : 0.0,
                 'credit' => $line->type->isDebit() ? 0.0 : self::money($amount),
                 'balance' => self::money($balance),
@@ -148,7 +150,7 @@ class PartyLedger
     private static function stepNote(Collection $group): string
     {
         $line = $group->first();
-        $label = [...StepCharges::STEPS, StepCharges::LAST => 'Flight'][$line->step_key] ?? $line->step_key;
+        $label = [StepCharges::SLIP => 'MYGRAM slip', ...StepCharges::STEPS, StepCharges::LAST => 'Flight'][$line->step_key] ?? $line->step_key;
         $amounts = $group->map(fn (PartyTransaction $l) => (string) $l->amount)->unique();
 
         return implode(' · ', array_filter([

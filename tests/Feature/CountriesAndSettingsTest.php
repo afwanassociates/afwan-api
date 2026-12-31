@@ -25,6 +25,8 @@ describe('migration data', function () {
         expect(AppSetting::pluck('value', 'key')->all())->toBe([
             'default_company_country_code' => 'MY',
             'default_passport_country_code' => 'MY',
+            // The medical slip charge, 2026_12_31_000001 (user, 2026-12-31).
+            'medical_slip_charge' => '3700.00',
         ]);
     });
 

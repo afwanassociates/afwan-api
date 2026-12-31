@@ -94,7 +94,7 @@ describe('step payments', function () {
         Sanctum::actingAs($this->head);
 
         $response = $this->getJson('/api/payment-report/steps?country_code=MY')->assertOk();
-        expect($response->json('steps.*.label'))->toBe(['Fit', 'Calling', 'Visa', 'Flight']);
+        expect($response->json('steps.*.label'))->toBe(['MYGRAM slip', 'Fit', 'Calling', 'Visa', 'Flight']);
         $row = $response->json('data.0');
         expect($row['reference']['name'])->toBe('Bangla Tour and Travels')
             ->and($row['has_steps'])->toBeTrue()
@@ -139,6 +139,45 @@ describe('step payments', function () {
         $this->getJson('/api/payment-report/steps/passports?'.http_build_query([
             'reference_id' => $this->party->id, 'company_id' => $this->company->id, 'step' => 'medical',
         ]))->assertForbidden();
+    });
+
+    it('shows the party balance: what may be refunded, a refund allowed over it', function () {
+        // Charged now: 1,00,000 + 2,50,000 + 8,00,000 + 1,00,000 = 12,50,000; received 12,80,000.
+        $this->postJson('/api/accounts/cash-receipts', [
+            'date' => '2026-12-10', 'party_type' => 'client', 'party_id' => $this->party->id, 'receipt_type' => 'cash',
+            'business_type' => 'recruitment', 'country_code' => 'MY', 'amount' => 1280000, 'payment_method' => 'cash',
+        ])->assertCreated();
+        approveAllAccountsEntries();
+        $refund = fn (float $amount) => $this->postJson('/api/accounts/cash-payments', [
+            'date' => '2026-12-10', 'payee_type' => 'client', 'party_id' => $this->party->id, 'payment_type' => 'refund',
+            'amount' => $amount, 'payment_method' => 'cash', ...cashReceiver(),
+        ]);
+        $balance = fn () => $this->getJson("/api/accounts/parties/{$this->party->id}/balance")->assertOk()->json('data');
+        expect($balance())->toMatchArray(['received' => 1280000, 'refunded' => 0, 'charged' => 1250000, 'balance' => 30000, 'refundable' => 30000]);
+
+        // A refund waiting for approval counts at once; editing it leaves itself out.
+        $id = $refund(30000)->assertCreated()->json('data.id');
+        expect($balance())->toMatchArray(['refunded' => 30000, 'balance' => 0, 'refundable' => 0]);
+        expect($this->getJson("/api/accounts/parties/{$this->party->id}/balance?except_payment_id={$id}")->json('data.refundable'))->toEqual(30000);
+        // A refund over it is allowed (user, 2026-12-31): the party then owes more.
+        $refund(5000)->assertCreated();
+        expect($balance())->toMatchArray(['refunded' => 35000, 'balance' => -5000, 'refundable' => 0]);
+
+        // A charge entered by hand (Add receivable) counts once approved, as on the ledger.
+        $this->postJson("/api/accounts/parties/{$this->party->id}/transactions", ['date' => '2026-12-11', 'type' => 'receivable', 'amount' => 20000, 'note' => 'Ticket'])->assertCreated();
+        expect($balance())->toMatchArray(['other' => 0, 'balance' => -5000]);
+        approveAllAccountsEntries();
+        expect($balance())->toMatchArray(['other' => 20000, 'balance' => -25000]);
+        $this->postJson("/api/accounts/parties/{$this->party->id}/transactions", ['date' => '2026-12-11', 'type' => 'receivable', 'amount' => 999])->assertCreated();
+        expect($balance())->toMatchArray(['other' => 20000, 'balance' => -25000]);
+
+        // The same balance on both reports (the accounts head's).
+        Sanctum::actingAs($this->head);
+        $step = $this->getJson('/api/payment-report/steps?country_code=MY')->assertOk();
+        expect($step->json('data.0.balance'))->toMatchArray(['received' => 1280000, 'refunded' => 35000, 'charged' => 1250000, 'other' => 20000, 'balance' => -25000])
+            ->and($step->json('totals.received'))->toEqual(1280000)
+            ->and($step->json('totals.balance'))->toEqual(-25000);
+        expect($this->getJson('/api/payment-report?country_code=MY')->assertOk()->json('data.0.balance.balance'))->toEqual(-25000);
     });
 
     it('lets what is over on one passport pay the others', function () {

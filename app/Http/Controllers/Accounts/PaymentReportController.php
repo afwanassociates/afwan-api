@@ -10,6 +10,7 @@ use App\Models\Company;
 use App\Models\Party;
 use App\Models\PartyCompanyRate;
 use App\Models\PassportEntry;
+use App\Support\PartyBalance;
 use App\Support\PassportMoney;
 use App\Support\PassportPricing;
 use App\Support\PassportSearch;
@@ -92,7 +93,7 @@ class PaymentReportController extends Controller
         $base = $this->filtered($filters);
         // The references' money placed on their passports, and each passport's status by it.
         $light = (clone $base)->get(['passport_entries.id', 'passport_entries.reference_id', 'passport_entries.company_id', 'passport_entries.price',
-            'passport_entries.current_stage', 'passport_entries.stage_status', 'passport_entries.current_return_id', 'passport_entries.return_charge', 'passport_entries.return_step']);
+            'passport_entries.current_stage', 'passport_entries.stage_status', 'passport_entries.current_return_id', 'passport_entries.return_charge', 'passport_entries.slip_charge', 'passport_entries.return_step']);
         $this->money = ReferenceMoney::of($light->pluck('reference_id')->unique()->map(fn ($id) => (int) $id)->values()->all());
         $this->statuses = $this->statuses($light);
         $onlyCompany = $filters['company_id'] ?? null;
@@ -129,7 +130,11 @@ class PaymentReportController extends Controller
         $referenceRates = PartyCompanyRate::query()->whereIn('party_id', $referenceIds)->get()
             ->keyBy(fn (PartyCompanyRate $r) => "{$r->party_id}-{$r->company_id}");
 
-        $data = $page->getCollection()->map(function (Party $reference) use ($passports, $receipts, $extras, $paidByCompany, $onlyCompany, $lines, $partyReceipts, $referenceRates, $wanted, $workflow) {
+        // Each reference's balance: received, refunded, charged (user, 2026-12-31). The whole
+        // reference's, also under a company filter: its money is not split by company.
+        $balances = PartyBalance::of($referenceIds);
+
+        $data = $page->getCollection()->map(function (Party $reference) use ($passports, $receipts, $extras, $paidByCompany, $onlyCompany, $lines, $partyReceipts, $referenceRates, $wanted, $workflow, $balances) {
             $mine = $passports->where('reference_id', $reference->id);
             $mineRows = $mine->map(fn (PassportEntry $p) => $this->passportRow($p, $receipts, $extras, $workflow));
 
@@ -186,9 +191,12 @@ class PaymentReportController extends Controller
                 'advance_held' => round($companies->sum(fn (array $c) => $paidByCompany["{$reference->id}-{$c['company']['id']}"]['held'] ?? 0)
                     + $advance + $advanceWaiting, 2),
                 'price_total' => round($companies->sum('price_total'), 2),
+                'slip_total' => round($companies->sum('slip_total'), 2),
+                'slip_count' => (int) $companies->sum('slip_count'),
                 'due' => self::sumKnown($companies->pluck('due')),
                 'due_now' => self::sumKnown($companies->pluck('due_now')),
                 'no_price' => (int) $companies->sum('no_price'),
+                'balance' => $balances[$reference->id] ?? null,
                 'companies' => $companies,
                 // The party's receipts, newest first: one amount each (its company lines added up).
                 'receipts' => $partyReceipts->get($reference->id, collect())->values(),
@@ -251,6 +259,8 @@ class PaymentReportController extends Controller
             'price_source' => $p->price_source,
             // A returned passport's cost: its return charge, by the last step it reached.
             'return_charge' => $p->current_return_id !== null ? (float) ($p->return_charge ?? 0) : null,
+            // The medical slip charge on top of the price (user, 2026-12-31).
+            'slip_charge' => StepCharges::slipOf($p),
             'return_step_label' => $p->current_return_id !== null ? $this->steps->label($p->return_step) : null,
             // Step payments: the last step done, what the done steps cost and what of it is due.
             'step_label' => $this->steps->label($this->steps->reachedOf($p)),
@@ -320,6 +330,7 @@ class PaymentReportController extends Controller
 
         $costs = $passports->map(fn (PassportEntry $p) => [
             'cost' => PassportMoney::cost($p),
+            'slip' => StepCharges::slipOf($p),
             'owed' => $this->steps->dueCost($p),
             'paid' => $this->money->all[$p->id] ?? 0.0,
             'returned' => $p->current_return_id !== null,
@@ -340,7 +351,10 @@ class PaymentReportController extends Controller
             'advance' => round($advance + $advanceWaiting, 2),
             // Received but not owed yet: for steps still to do, returned passports and advances.
             'advance_held' => round((float) $mine->sum('held') + $advance + $advanceWaiting, 2),
-            'price_total' => round((float) $known->sum('cost'), 2),
+            // The visa price alone; the MYGRAM slip charges apart (user, 2026-12-31).
+            'price_total' => round((float) $known->sum(fn (array $c) => $c['cost'] - $c['slip']), 2),
+            'slip_total' => round((float) $costs->sum('slip'), 2),
+            'slip_count' => $costs->filter(fn (array $c) => $c['slip'] > 0)->count(),
             'no_price' => $costs->count() - $known->count(),
             'due' => $known->isEmpty() ? null : round((float) $known->sum(fn (array $c) => $c['cost'] - $c['paid']), 2),
             'due_now' => $known->isEmpty() ? null : round((float) $known->sum(fn (array $c) => max(0.0, $c['owed'] - $c['paid'])), 2),
@@ -358,7 +372,7 @@ class PaymentReportController extends Controller
     {
         return PassportEntry::withTrashed()->whereIn('reference_id', $referenceIds)
             ->get(['id', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status',
-                'current_return_id', 'return_charge', 'return_step', 'clearance_id', 'deleted_at'])
+                'current_return_id', 'return_charge', 'slip_charge', 'return_step', 'clearance_id', 'deleted_at'])
             ->groupBy(fn (PassportEntry $p) => "{$p->reference_id}-{$p->company_id}")
             ->map(function (Collection $rows) {
                 $paid = (float) $rows->sum(fn (PassportEntry $p) => $this->money->approved[$p->id] ?? 0);
@@ -413,12 +427,15 @@ class PaymentReportController extends Controller
      * (its passports' dues).
      *
      * @param  Collection<int, array<string, mixed>>  $passports  rows of passportRow()
-     * @return array{price_total: float, no_price: int, due: float|null}
+     * @return array{price_total: float, slip_total: float, slip_count: int, no_price: int, due: float|null, due_now: float|null}
      */
     private static function dues(Collection $passports): array
     {
         return [
             'price_total' => round((float) $passports->sum(fn (array $p) => $p['is_returned'] ? ($p['return_charge'] ?? 0) : ($p['price'] ?? 0)), 2),
+            // The MYGRAM slip charges on top of the price (user, 2026-12-31).
+            'slip_total' => round((float) $passports->sum(fn (array $p) => $p['slip_charge'] ?? 0), 2),
+            'slip_count' => $passports->filter(fn (array $p) => ($p['slip_charge'] ?? 0) > 0)->count(),
             'no_price' => $passports->filter(fn (array $p) => $p['due'] === null)->count(),
             'due' => self::sumKnown($passports->pluck('due')),
             'due_now' => self::sumKnown($passports->pluck('due_now')),
@@ -448,7 +465,7 @@ class PaymentReportController extends Controller
     {
         $returned = $rows->where('status', self::RETURNED);
         // Money over the return charge: the party's credit, to refund or move.
-        $credit = fn (array $p) => $p['paid_amount'] + $p['pending_amount'] - ($p['return_charge'] ?? 0);
+        $credit = fn (array $p) => $p['paid_amount'] + $p['pending_amount'] - ($p['return_charge'] ?? 0) - ($p['slip_charge'] ?? 0);
         $withMoney = $returned->filter(fn (array $p) => $credit($p) > 0.004);
 
         return [

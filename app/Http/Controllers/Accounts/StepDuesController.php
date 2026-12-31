@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Accounts;
 
 use App\Http\Controllers\Controller;
 use App\Models\PassportEntry;
+use App\Support\PartyBalance;
 use App\Support\ReferenceMoney;
 use App\Support\StepCharges;
 use Illuminate\Http\JsonResponse;
@@ -14,7 +15,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * GET /payment-report/steps — step payments by reference and company, as on the agent sheet
- * (user, 2026-12-10): for each step (Fit, Calling, Visa, Flight) how many passports have done
+ * (user, 2026-12-10): for the medical slip charge (user, 2026-12-31) and each step (Fit, Calling,
+ * Visa, Flight) how many passports have done
  * it, the reference's amount per passport, the total, what was paid toward it and what is due;
  * then the row's total due (passports at Fit, Calling or Visa done only). Only references with a fit passport (Fit qty above 0) for the
  * company are listed (user, 2026-12-15); the totals are theirs.
@@ -33,7 +35,7 @@ use Illuminate\Validation\Rule;
 class StepDuesController extends Controller
 {
     /** The columns of the sheet, in order. */
-    private const COLUMNS = [...StepCharges::STEPS, StepCharges::LAST => 'Flight'];
+    private const COLUMNS = [StepCharges::SLIP => 'MYGRAM slip', ...StepCharges::STEPS, StepCharges::LAST => 'Flight'];
 
     public function __invoke(Request $request, StepCharges $steps): JsonResponse
     {
@@ -49,7 +51,7 @@ class StepDuesController extends Controller
             ->when($filters['company_id'] ?? null, fn ($q, int $id) => $q->where('company_id', $id))
             ->when($filters['country_code'] ?? null, fn ($q, string $code) => $q->whereIn('company_id', DB::table('companies')->where('country_code', strtoupper($code))->select('id')))
             ->with(['reference:id,code,name,rl_number', 'company' => fn ($q) => $q->withTrashed()->select('id', 'name', 'country_code')])
-            ->get(['id', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status', 'current_return_id', 'return_charge', 'return_step']);
+            ->get(['id', 'reference_id', 'company_id', 'price', 'current_stage', 'stage_status', 'current_return_id', 'return_charge', 'slip_charge', 'return_step']);
         $ids = $passports->pluck('id')->all();
         // The references' money placed on their passports, step by step (App\Support\ReferenceMoney).
         $money = ReferenceMoney::of($passports->pluck('reference_id')->unique()->map(fn ($id) => (int) $id)->values()->all());
@@ -58,16 +60,21 @@ class StepDuesController extends Controller
 
         $rows = $passports->groupBy(fn (PassportEntry $p) => "{$p->reference_id}:{$p->company_id}")
             ->map(fn (Collection $group) => $this->row($group, $steps, $paid, $waiting))
-            // Only references with a fit passport for the company (user, 2026-12-15).
-            ->filter(fn (array $row) => $row['steps']['medical']['qty'] > 0)
+            // Only references with a fit passport for the company (user, 2026-12-15), or one
+            // with a medical slip (it owes the slip charge, user 2026-12-31).
+            ->filter(fn (array $row) => $row['steps']['medical']['qty'] > 0 || $row['steps'][StepCharges::SLIP]['qty'] > 0)
             ->sortBy(fn (array $row) => mb_strtolower($row['reference']['name'].' '.$row['company']['name']))
             ->values();
-        // What is left of a reference's money (its advance) shows once, on its first row.
+        // What is left of a reference's money (its advance) shows once, on its first row; so do
+        // its received and balance (user, 2026-12-31: money is the reference's, not a company's).
+        $balances = PartyBalance::of($rows->pluck('reference.id')->all());
         $seen = [];
-        $rows = $rows->map(function (array $row) use ($money, &$seen) {
+        $rows = $rows->map(function (array $row) use ($money, &$seen, $balances) {
             $id = $row['reference']['id'];
+            $row['balance'] = null;
             if (! isset($seen[$id])) {
                 $seen[$id] = true;
+                $row['balance'] = $balances[$id] ?? null;
                 $all = max(0.0, $money->advanceAll[$id] ?? 0);
                 $row['ahead'] = round($row['ahead'] + $all, 2);
                 $row['waiting'] = round($row['waiting'] + max(0.0, $all - max(0.0, $money->advance[$id] ?? 0)), 2);
@@ -91,6 +98,9 @@ class StepDuesController extends Controller
                 'waiting' => round((float) $rows->sum('waiting'), 2),
                 'due' => round((float) $rows->sum('due'), 2),
                 'ahead' => round((float) $rows->sum('ahead'), 2),
+                // Each reference once (its first row has them).
+                'received' => round((float) $rows->sum(fn (array $r) => $r['balance']['received'] ?? 0), 2),
+                'balance' => round((float) $rows->sum(fn (array $r) => $r['balance']['balance'] ?? 0), 2),
             ],
         ]);
     }
@@ -112,6 +122,7 @@ class StepDuesController extends Controller
         $dueAll = 0.0;
         $ahead = 0.0;
         $flightRates = [];
+        $slipRates = [];
 
         foreach ($group as $p) {
             $reached = $steps->reachedOf($p);
@@ -122,14 +133,20 @@ class StepDuesController extends Controller
             // not those not fit yet, nor flown ones (the Flight column shows theirs).
             $passportDue = max(0.0, $cost - max(0.0, $own));
             $dueAll += $passportDue;
-            if ($reached !== null && $reached !== StepCharges::LAST) {
+            if ($reached !== StepCharges::LAST) {
                 $due += $passportDue;
             }
             $ahead += max(0.0, $own - $cost);
             foreach (array_keys(self::COLUMNS) as $key) {
-                if ($steps->done($reached, $key)) {
+                if ($key !== StepCharges::SLIP && $steps->done($reached, $key)) {
                     $cells[$key]['qty']++;
                 }
+            }
+            $slip = StepCharges::slipOf($p);
+            if ($slip > 0) {
+                $cells[StepCharges::SLIP]['qty']++;
+                $cells[StepCharges::SLIP]['total'] += $slip;
+                $slipRates[] = $slip;
             }
             if ($amounts !== null && $p->current_return_id === null && $reached === StepCharges::LAST && $p->price !== null) {
                 $rest = max(0.0, (float) $p->price - array_sum($amounts));
@@ -138,6 +155,7 @@ class StepDuesController extends Controller
             }
         }
 
+        $cells[StepCharges::SLIP]['rate'] = count(array_unique($slipRates)) === 1 ? $slipRates[0] : null;
         if ($amounts !== null) {
             foreach ($amounts as $key => $amount) {
                 $cells[$key]['rate'] = $amount;
@@ -147,7 +165,7 @@ class StepDuesController extends Controller
         }
 
         // What was paid toward the done steps (not more than each passport owes) fills them in
-        // order (Fit first); without step amounts there is no split.
+        // order (the slip charge, then Fit); without step amounts there is no split.
         $paidSum = round((float) $group->sum(fn (PassportEntry $p) => $paid[$p->id] ?? 0), 2);
         $left = max(0.0, $owed - $dueAll);
         foreach ($cells as $key => $cell) {

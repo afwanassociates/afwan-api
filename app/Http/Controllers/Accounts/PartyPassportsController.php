@@ -71,7 +71,7 @@ class PartyPassportsController extends Controller
             )))
             ->with(['company' => fn ($q) => $q->withTrashed()->select('id', 'name', 'country_code')])
             ->orderBy('entry_no')
-            ->get(['id', 'entry_no', 'passport_name', 'passport_number', 'country_code', 'company_id', 'reference_id', 'current_stage', 'stage_status', 'current_return_id', 'return_charge', 'clearance_id', 'deleted_at', 'price', 'price_source']);
+            ->get(['id', 'entry_no', 'passport_name', 'passport_number', 'country_code', 'company_id', 'reference_id', 'current_stage', 'stage_status', 'current_return_id', 'return_charge', 'slip_charge', 'clearance_id', 'deleted_at', 'price', 'price_source']);
 
         $paid = $payments->whereIn('cash_receipt_passports.passport_entry_id', $passports->pluck('id'))->get()->groupBy('passport_entry_id');
         // What other receipts paid toward each passport (its share of their lines).

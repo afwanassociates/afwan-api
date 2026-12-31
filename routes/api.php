@@ -10,6 +10,7 @@ use App\Http\Controllers\Accounts\ExpenseController;
 use App\Http\Controllers\Accounts\ExpenseTypeController;
 use App\Http\Controllers\Accounts\LastBankDetailsController;
 use App\Http\Controllers\Accounts\OwnerLoanController;
+use App\Http\Controllers\Accounts\PartyBalanceController;
 use App\Http\Controllers\Accounts\PartyController;
 use App\Http\Controllers\Accounts\PartyLedgerController;
 use App\Http\Controllers\Accounts\PartyPassportsController;
@@ -388,12 +389,16 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:report.payment')->name('payment-report.steps.passports');
     Route::get('/payment-report/step-rates', [PassportRatesController::class, 'stepRates'])
         ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.step-rates');
+    // The medical slip charge every reference pays per slip (user, 2026-12-31).
+    Route::get('/payment-report/slip-charge', [PassportRatesController::class, 'slipCharge'])
+        ->middleware('permission:report.payment,accounts.party_rates')->name('payment-report.slip-charge');
     // Passport prices (company rates, reference rates): Settings → Permissions
     // "Set passport prices" (the accounts head by default).
     Route::prefix('payment-report')->name('payment-report.')->middleware('permission:accounts.set_prices')->group(function () {
         Route::put('/rates/companies/{company}', [PassportRatesController::class, 'company'])->name('rates.company');
         Route::put('/rates/references', [PassportRatesController::class, 'reference'])->name('rates.reference');
         Route::put('/step-rates', [PassportRatesController::class, 'setStepRates'])->name('step-rates.set');
+        Route::put('/slip-charge', [PassportRatesController::class, 'setSlipCharge'])->name('slip-charge.set');
     });
 
     Route::prefix('accounts-head')->name('accounts-head.')->middleware('role:accounts_head')->group(function () {
@@ -472,6 +477,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::delete('/parties/{party}', [PartyController::class, 'destroy'])->name('parties.destroy');
             Route::get('/parties/{party}/ledger', PartyLedgerController::class)->name('parties.ledger');
             Route::get('/parties/{party}/passports', PartyPassportsController::class)->name('parties.passports');
+            // Its balance (received, refunded, charged): the refund form (user, 2026-12-31).
+            Route::get('/parties/{party}/balance', PartyBalanceController::class)->name('parties.balance');
             // Settling the party's passports: moves between them and clearances.
             Route::get('/parties/{party}/settlement', [SettlementController::class, 'show'])->name('parties.settlement');
             Route::post('/parties/{party}/payment-moves', [SettlementController::class, 'storeMove'])->name('parties.payment-moves.store');

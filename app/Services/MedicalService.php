@@ -15,6 +15,7 @@ use App\Support\AgentGate;
 use App\Support\DateRules;
 use App\Support\LocalDate;
 use App\Support\Permissions;
+use App\Support\StepCharges;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -220,6 +221,13 @@ class MedicalService
             // before the slip: no medical date or centre is left behind.
             if ($data['medical_slip_date'] === null) {
                 $values = [...$values, 'medical_center_id' => null, 'medical_date' => null];
+            }
+
+            // The slip charge (user, 2026-12-31): locked at the first slip, removed with the slip.
+            if ($data['medical_slip_date'] !== null && $locked->medical_slip_date === null) {
+                $values['slip_charge'] = number_format(StepCharges::slipRate(), 2, '.', '');
+            } elseif ($data['medical_slip_date'] === null) {
+                $values['slip_charge'] = null;
             }
 
             // Query builder update: only the slip columns change, not updated_at or updated_by.

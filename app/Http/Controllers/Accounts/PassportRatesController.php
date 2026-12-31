@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\PartyCompanyRate;
 use App\Models\StepRate;
 use App\Support\PassportPricing;
+use App\Support\Settings;
 use App\Support\StepCharges;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -154,6 +155,25 @@ class PassportRatesController extends Controller
         }
 
         return response()->json(DB::transaction(fn () => $charges->set($partyId, $companyId, $steps, (bool) ($data['update_existing'] ?? false))));
+    }
+
+    /** GET /payment-report/slip-charge — the medical slip charge, one for every reference. */
+    public function slipCharge(): JsonResponse
+    {
+        return response()->json(['slip_charge' => StepCharges::slipRate()]);
+    }
+
+    /**
+     * PUT /payment-report/slip-charge — the medical slip charge every reference pays per slip
+     * (user, 2026-12-31). A new amount counts for slips issued from now on; passports that
+     * already have a slip keep theirs.
+     */
+    public function setSlipCharge(Request $request, Settings $settings): JsonResponse
+    {
+        $data = $request->validate(['amount' => ['required', 'numeric', 'min:0', 'max:9999999999']]);
+        $settings->set(StepCharges::SLIP_SETTING, number_format((float) $data['amount'], 2, '.', ''), $request->user());
+
+        return response()->json(['slip_charge' => StepCharges::slipRate()]);
     }
 
     /**

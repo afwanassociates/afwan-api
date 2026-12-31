@@ -22,7 +22,7 @@ class StepPassportsController extends Controller
         $filters = $request->validate([
             'reference_id' => ['required', 'integer', Rule::exists('parties', 'id')],
             'company_id' => ['required', 'integer', Rule::exists('companies', 'id')],
-            'step' => ['required', 'string', Rule::in([...array_keys(StepCharges::STEPS), StepCharges::LAST])],
+            'step' => ['required', 'string', Rule::in(StepCharges::CHARGES)],
         ]);
 
         $passports = PassportEntry::query()
@@ -30,8 +30,11 @@ class StepPassportsController extends Controller
             ->where('company_id', $filters['company_id'])
             ->with(['reference:id,code,name,rl_number', 'company' => fn ($q) => $q->withTrashed()->select('id', 'name', 'country_code')])
             ->orderBy('entry_no')
-            ->get(['id', 'entry_no', 'passport_name', 'passport_number', 'reference_id', 'company_id', 'current_stage', 'stage_status', 'current_return_id', 'return_step'])
-            ->filter(fn (PassportEntry $p) => $steps->done($steps->reachedOf($p), $filters['step']))
+            ->get(['id', 'entry_no', 'passport_name', 'passport_number', 'reference_id', 'company_id', 'current_stage', 'stage_status', 'current_return_id', 'return_step', 'slip_charge'])
+            // The slip count: passports with a slip charge (user, 2026-12-31).
+            ->filter(fn (PassportEntry $p) => $filters['step'] === StepCharges::SLIP
+                ? StepCharges::slipOf($p) > 0
+                : $steps->done($steps->reachedOf($p), $filters['step']))
             ->values();
 
         return response()->json([

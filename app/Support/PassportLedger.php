@@ -14,8 +14,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * What a reference owes for its passports, on its ledger (user, 2026-12-19: not the whole visa
- * price at once): one receivable line per passport and step done (Fit, Calling, Visa; Flight is
- * the rest of the price), dated the day the step was done, so the balance is what is due now.
+ * price at once): one receivable line per passport and step done (its medical slip charge, Fit,
+ * Calling, Visa; Flight is the rest of the price), dated the day the step was done, so the balance is what is due now.
  * The lines follow the passport: its steps, price, reference, return (its return charge) and
  * deletion. The ledger page shows them grouped (App\Support\PartyLedger).
  *
@@ -99,6 +99,9 @@ class PassportLedger
             : null;
         if ($medical !== null) {
             $dates['medical'] = $medical;
+        }
+        if ($passport->medical_slip_date !== null) {
+            $dates[StepCharges::SLIP] = $passport->medical_slip_date->toDateString();
         }
 
         return array_map(fn ($date) => substr((string) $date, 0, 10), array_filter($dates));
