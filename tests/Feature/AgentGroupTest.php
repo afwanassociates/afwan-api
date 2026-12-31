@@ -454,3 +454,31 @@ it('saves a slip date per passport into one final group, shown as a date range (
     $this->postJson('/api/data-entry/medical-slips/bulk', ['slips' => [['passport_id' => $passports[0]->id]]])
         ->assertUnprocessable()->assertJsonValidationErrors('slips.0.medical_slip_date');
 });
+
+it('adds later slips to an existing final group of the same agent (user, 2026-12-31)', function () {
+    Sanctum::actingAs(User::factory()->dataEntry()->create());
+    [, $passports] = sentAndApproved('Bangladesh One Overseas Ltd.', 4);
+    [, $others] = sentAndApproved('Tania Overseas', 1, 'RL-3002');
+    $first = $this->postJson('/api/data-entry/medical-slips/bulk', [
+        'passport_ids' => [$passports[0]->id, $passports[1]->id], 'medical_slip_date' => '2026-04-20',
+    ])->assertOk()->json('data.group');
+
+    // The final groups of the ticked passports' agent: only its own.
+    $this->getJson('/api/data-entry/medical-slips/final-groups?'.http_build_query(['passport_ids' => [$passports[2]->id]]))
+        ->assertOk()->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0', ['id' => $first['id'], 'name' => 'Bangladesh_One_Final_1', 'passports_count' => 2, 'slip_date_from' => '2026-04-20', 'slip_date_to' => '2026-04-20']);
+
+    // Two days later: into the same final group, no new one.
+    $this->postJson('/api/data-entry/medical-slips/bulk', [
+        'passport_ids' => [$passports[2]->id], 'medical_slip_date' => '2026-04-22', 'final_group_id' => $first['id'],
+    ])->assertOk()->assertJsonPath('data.group.id', $first['id'])->assertJsonPath('data.added_to_existing', true);
+    expect(PassportAgentAssignment::query()->where('passport_entry_id', $passports[2]->id)->value('agent_group_id'))->toBe($first['id'])
+        ->and(AgentGroup::query()->where('is_final', true)->count())->toBe(1)
+        ->and(AgentGroup::query()->find($first['id'])->assigned_date->toDateString())->toBe('2026-04-20');
+
+    // Another agent's final group is refused; nothing is saved.
+    $this->postJson('/api/data-entry/medical-slips/bulk', [
+        'passport_ids' => [$others[0]->id], 'medical_slip_date' => '2026-04-22', 'final_group_id' => $first['id'],
+    ])->assertUnprocessable()->assertJsonValidationErrors('final_group_id');
+    expect($others[0]->fresh()->medical_slip_date)->toBeNull();
+});

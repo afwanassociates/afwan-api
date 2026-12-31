@@ -7,7 +7,8 @@ use Illuminate\Foundation\Http\FormRequest;
 /**
  * The medical slip dates of the passports ticked on Ready for Medical (user, 2026-12-27): a
  * date per passport (slips: [{passport_id, medical_slip_date}]), or one date for all
- * (passport_ids + medical_slip_date); one processing agent's passports only. The rest is checked in
+ * (passport_ids + medical_slip_date); one processing agent's passports only; final_group_id
+ * adds them to an existing final group of that agent instead of a new one (user, 2026-12-31). The rest is checked in
  * App\Http\Controllers\DataEntry\BulkMedicalSlipController.
  */
 class BulkMedicalSlipRequest extends FormRequest
@@ -24,6 +25,8 @@ class BulkMedicalSlipRequest extends FormRequest
             'passport_ids' => ['required_without:slips', 'array', 'min:1', 'max:500'],
             'passport_ids.*' => ['integer', 'distinct', 'exists:passport_entries,id'],
             'medical_slip_date' => ['required_with:passport_ids', 'date_format:Y-m-d'],
+            // Add them to this final group of their agent instead of a new one (user, 2026-12-31).
+            'final_group_id' => ['nullable', 'integer'],
         ];
     }
 

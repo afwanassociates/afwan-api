@@ -184,6 +184,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/passports/{passport}/medical-slip', MedicalSlipController::class)->name('passports.medical-slip');
         // The ticked passports' slip date: one final medical group (user, 2026-12-27).
         Route::post('/medical-slips/bulk', BulkMedicalSlipController::class)->name('medical-slips.bulk');
+        // The ticked passports' agent's final groups, to add later slips to one (user, 2026-12-31).
+        Route::get('/medical-slips/final-groups', [BulkMedicalSlipController::class, 'finalGroups'])->name('medical-slips.final-groups');
         Route::patch('/passports/{passport}/medical-date', MedicalDateController::class)->name('passports.medical-date');
         Route::patch('/passports/{passport}/entry-mode', EntryModeController::class)->name('passports.entry-mode');
         Route::post('/passports/{passport}/medical-result', [MedicalRecordController::class, 'result'])->name('passports.medical-result');
